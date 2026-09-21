@@ -10,6 +10,16 @@ TESTS_PASSED=0
 TESTS_FAILED=0
 CURRENT_CASE="(unnamed)"
 
+# A failure recorded inside a subshell (e.g. a case file that wraps its body
+# in `( ... )`) mutates TESTS_FAILED in a forked child process, and that
+# mutation is lost when the subshell exits - the parent's TESTS_FAILED never
+# sees it, and the run can report success despite a real failure. A marker
+# file is not scoped to a process the way a shell variable is: any subshell
+# that inherits it can still append to it, and the write survives after the
+# subshell exits. Created fresh per run, removed at the end, and checked
+# alongside TESTS_FAILED for the final exit status.
+_FAIL_MARKER="$(mktemp "${TMPDIR:-/tmp}/xcodeclean-test-failures.XXXXXX")"
+
 it() {
   CURRENT_CASE="$1"
 }
@@ -22,6 +32,7 @@ _pass() {
 _fail() {
   printf '  FAIL %s\n       %s\n' "$CURRENT_CASE" "$1"
   TESTS_FAILED=$((TESTS_FAILED + 1))
+  printf '%s\n' "$CURRENT_CASE" >> "$_FAIL_MARKER"
 }
 
 assert_eq() {
@@ -74,5 +85,9 @@ for _case_file in "$REPO_ROOT"/tests/cases/*.sh; do
   . "$_case_file"
 done
 
+_marker_has_failures=1
+[ -s "$_FAIL_MARKER" ] || _marker_has_failures=0
+rm -f "$_FAIL_MARKER"
+
 printf '\n%s passed, %s failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[ "$TESTS_FAILED" -eq 0 ] && [ "$_marker_has_failures" -eq 0 ]

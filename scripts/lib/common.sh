@@ -103,3 +103,91 @@ resolve_path() {
     printf '%s' "$p"
   fi
 }
+
+# --- Destructive operations -------------------------------------------------
+#
+# This program runs `rm -rf` on paths assembled from variables, so there is
+# exactly one gate and everything destructive passes through it.
+
+validate_target_path() {
+  local path="${1:-}" resolved home_resolved allowed rel
+
+  if [ -z "$path" ]; then
+    printf 'refusing to delete an empty path\n' >&2
+    return 1
+  fi
+  if [ "$path" = "/" ]; then
+    printf 'refusing to delete /\n' >&2
+    return 1
+  fi
+  if [ ! -e "$path" ]; then
+    return 0
+  fi
+
+  resolved="$(resolve_path "$path")"
+  home_resolved="$(resolve_path "$XCODE_CLEAN_HOME")"
+
+  case "$resolved" in
+    "$home_resolved"/*) ;;
+    *)
+      printf 'refusing to delete outside home: %s\n' "$resolved" >&2
+      return 1
+      ;;
+  esac
+
+  if [ "$resolved" = "$home_resolved" ] ||
+     [ "$resolved" = "$home_resolved/Library" ] ||
+     [ "$resolved" = "$home_resolved/Library/Developer" ]; then
+    printf 'refusing to delete a protected directory: %s\n' "$resolved" >&2
+    return 1
+  fi
+
+  # The allowlist: only paths named in the target table may be destroyed.
+  #
+  # Note the `if ... then continue; fi` rather than `[ ... ] && continue`: the
+  # && form returns 1 when the test is false, which under the `set -e` of a
+  # calling entry-point script would kill the whole run.
+  while IFS='|' read -r _id _label rel _in_all _method _count _emoji; do
+    if [ "$rel" = "-" ]; then continue; fi
+    allowed="$(resolve_path "$home_resolved/$rel")"
+    if [ "$resolved" = "$allowed" ]; then
+      return 0
+    fi
+  done <<EOF
+$(target_table)
+EOF
+
+  printf 'refusing to delete a path that is not a known target: %s\n' "$resolved" >&2
+  return 1
+}
+
+safe_rm() {
+  local path="${1:-}"
+  validate_target_path "$path" || return 1
+  [ -e "$path" ] || return 0
+  if [ "$DRY_RUN" = "1" ]; then
+    printf 'DRY_RUN: rm -rf %s\n' "$path"
+    return 0
+  fi
+  rm -rf "$path"
+}
+
+trash_path() {
+  local path="${1:-}" trash base dest
+  validate_target_path "$path" || return 1
+  [ -e "$path" ] || return 0
+
+  trash="$XCODE_CLEAN_HOME/.Trash"
+  base="$(basename "$path")"
+  dest="$trash/$base"
+  if [ -e "$dest" ]; then
+    dest="$trash/$base $(date '+%Y-%m-%d %H.%M.%S')"
+  fi
+
+  if [ "$DRY_RUN" = "1" ]; then
+    printf 'DRY_RUN: mv %s -> %s\n' "$path" "$dest"
+    return 0
+  fi
+  mkdir -p "$trash"
+  mv "$path" "$dest"
+}
