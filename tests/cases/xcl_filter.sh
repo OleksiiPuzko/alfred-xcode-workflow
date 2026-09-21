@@ -36,11 +36,17 @@ _xcl_filter_cases() {
   it "a clean-everything row is offered"
   assert_contains "$_quiet" '"arg":"all"'
 
+  it "with Xcode quiet the clean-everything title is plain"
+  assert_contains "$_quiet" '"title":"🧹 Clean everything"'
+
   it "archives appears as its own row"
   assert_contains "$_quiet" '"uid":"archives"'
 
   it "archives carries the dSYM warning"
   assert_contains "$_quiet" 'dSYMs'
+
+  it "archives title is asserted character-for-character"
+  assert_contains "$_quiet" '"title":"🗄 Archives (dSYMs)"'
 
   it "archives is the last row"
   assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][-1]["uid"])' "$_fixture/quiet.json")" "archives"
@@ -97,3 +103,31 @@ _xcl_filter_empty_home_case() {
   rm -rf "$_empty"
 }
 _xcl_filter_empty_home_case
+
+# Covers present_all == 0 with archives_present == 1: a home with only
+# Archives present and nothing else. make_fixture_home is not used here
+# because it always creates an (empty but existing) DerivedData directory,
+# and target_exists only checks for existence - an empty DerivedData dir
+# would still count as a present in_all target and defeat the scenario.
+# XCODE_CLEAN_SIMCTL_AVAILABLE=0 keeps simulator-unavailable (also
+# in_all=yes) from counting as present too, so present_all is genuinely 0.
+_xcl_filter_archives_only_case() {
+  local _archives_only
+
+  it "only archives present still emits valid JSON"
+  _archives_only="$(mktemp -d "${TMPDIR:-/tmp}/xcodeclean-archivesonly.XXXXXX")"
+  mkdir -p "$_archives_only/Library/Developer/Xcode/Archives/2026-09-01/App.xcarchive"
+  XCODE_CLEAN_HOME="$_archives_only" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
+    bash "$REPO_ROOT/scripts/xcl-filter.sh" > "$_archives_only/out.json"
+  assert_ok python3 -m json.tool "$_archives_only/out.json"
+
+  it "only archives present still shows the archives row"
+  assert_contains "$(cat "$_archives_only/out.json")" '"uid":"archives"'
+
+  it "only archives present omits the clean-everything row"
+  assert_not_contains "$(cat "$_archives_only/out.json")" '"arg":"all"'
+
+  rm -rf "$_archives_only"
+}
+_xcl_filter_archives_only_case
