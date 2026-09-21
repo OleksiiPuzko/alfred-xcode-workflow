@@ -12,9 +12,15 @@
 # fires; if xcl-run.sh ever deleted first and quit second, the stub would
 # observe the directory already gone. A log that only said "quit was
 # called" could not tell the two orderings apart - this can.
+#
+# XCODE_CLEAN_SIMCTL_AVAILABLE is pinned to 1 in the shared `_run` helper so
+# whether the simulator-unavailable target participates in `all` does not
+# vary with whether the machine running the suite happens to have `xcrun`
+# on PATH. XCODE_CLEAN_SIMCTL_CMD is always stubbed too, so pinning it
+# "available" never risks a real `simctl` call.
 
 _xcl_run_cases() {
-  local _h _out _quit_dir _quit_stub
+  local _h _out _rc _quit_dir _quit_stub _elsewhere
 
   _setup_fixture() {
     local h
@@ -23,6 +29,11 @@ _xcl_run_cases() {
     mkdir -p "$h/Library/Developer/Xcode/iOS DeviceSupport/18.0"
     mkdir -p "$h/Library/Caches/org.swift.swiftpm/x"
     mkdir -p "$h/Library/Developer/Xcode/Archives/2026-09-01/App.xcarchive"
+    # Never touched by any target: simulator-caches deletes its sibling
+    # CoreSimulator/Caches, and this directory is one careless `mkdir -p`
+    # away from being swept up alongside it. Pinned here so a regression
+    # there is caught rather than merely trusted.
+    mkdir -p "$h/Library/Developer/CoreSimulator/Devices"
     printf '%s' "$h"
   }
 
@@ -45,6 +56,7 @@ STUB
     XCODE_CLEAN_FAKE_XCODE_RUNNING="$running" \
     XCODE_CLEAN_QUIT_CMD="$_quit_stub" \
     XCODE_CLEAN_SIMCTL_CMD="true" \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=1 \
     QUIT_MARKER="$home/quit.log" \
     ORDER_CHECK_DIR="$home/Library/Developer/Xcode/DerivedData" \
     bash "$REPO_ROOT/scripts/xcl-run.sh" "$target"
@@ -65,8 +77,14 @@ STUB
   it "clean-everything spares Archives"
   assert_exists "$_h/Library/Developer/Xcode/Archives"
 
+  it "clean-everything never touches CoreSimulator/Devices"
+  assert_exists "$_h/Library/Developer/CoreSimulator/Devices"
+
   it "clean-everything reports how many targets it cleaned"
   assert_contains "$_out" "Cleaned"
+
+  it "clean-everything's stdout is exactly one summary line"
+  assert_eq "$(printf '%s\n' "$_out" | wc -l | tr -d ' ')" "1"
 
   it "clean-everything does not quit Xcode when Xcode is not running"
   assert_missing "$_h/quit.log"
@@ -86,6 +104,9 @@ STUB
   it "the clean-everything quit call is never recorded as happening after the delete"
   assert_not_contains "$(cat "$_h/quit.log")" "quit-called-after-delete"
 
+  it "the summary says Xcode was quit"
+  assert_contains "$_out" "(Xcode quit)"
+
   _h="$(_setup_fixture)"
   _out="$(_run "$_h" 1 derived-data)"
 
@@ -101,11 +122,17 @@ STUB
   it "the DerivedData target is gone"
   assert_missing "$_h/Library/Developer/Xcode/DerivedData"
 
+  it "the single-target summary says Xcode was quit"
+  assert_contains "$_out" "(Xcode quit)"
+
   _h="$(_setup_fixture)"
   _out="$(_run "$_h" 1 spm-cache)"
 
   it "cleaning a non-DerivedData target does not quit Xcode"
   assert_missing "$_h/quit.log"
+
+  it "cleaning a non-DerivedData target does not claim Xcode was quit"
+  assert_not_contains "$_out" "(Xcode quit)"
 
   _h="$(_setup_fixture)"
   _out="$(_run "$_h" 0 archives)"
@@ -119,20 +146,69 @@ STUB
   it "the archives summary mentions the Trash"
   assert_contains "$_out" "Trash"
 
+  # A target whose path resolves outside home (e.g. a DerivedData symlinked
+  # onto another volume, a common real-world Xcode setup) is refused by
+  # validate_target_path. Under `set -e`, an unguarded `clean_one` call
+  # would kill the whole `all` run at the first such target and leave every
+  # later target untouched, with no summary line at all. derived-data sorts
+  # first in the target table, so this reproduces the worst case.
+  _h="$(_setup_fixture)"
+  _elsewhere="$(mktemp -d "${TMPDIR:-/tmp}/xcodeclean-elsewhere.XXXXXX")"
+  rm -rf "$_h/Library/Developer/Xcode/DerivedData"
+  ln -s "$_elsewhere" "$_h/Library/Developer/Xcode/DerivedData"
+  _out="$(_run "$_h" 0 all)"
+  _rc=$?
+
+  it "a target outside home does not abort cleaning the rest of the targets"
+  assert_missing "$_h/Library/Caches/org.swift.swiftpm"
+
+  it "a target outside home is reported as a failure in the summary"
+  assert_contains "$_out" "failed"
+
+  it "a run with a failed target exits non-zero"
+  assert_eq "$_rc" "1"
+
+  rm -rf "$_elsewhere"
+
   _h="$(_setup_fixture)"
   it "DRY_RUN deletes nothing"
-  DRY_RUN=1 XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
-    XCODE_CLEAN_QUIT_CMD="$_quit_stub" XCODE_CLEAN_SIMCTL_CMD="true" \
+  _out="$(DRY_RUN=1 XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
+    XCODE_CLEAN_QUIT_CMD="$_quit_stub" \
+    XCODE_CLEAN_SIMCTL_CMD="touch $_h/simctl.ran" \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=1 \
     QUIT_MARKER="$_h/quit.log" \
-    bash "$REPO_ROOT/scripts/xcl-run.sh" all >/dev/null
+    bash "$REPO_ROOT/scripts/xcl-run.sh" all)"
   assert_exists "$_h/Library/Developer/Xcode/DerivedData"
+
+  it "DRY_RUN does not run the simctl command either"
+  assert_missing "$_h/simctl.ran"
+
+  it "DRY_RUN's summary says so instead of claiming work was done"
+  assert_contains "$_out" "DRY_RUN:"
+
+  # DRY_RUN must never touch the real Xcode process, even when Xcode is
+  # running. XCODE_CLEAN_QUIT_CMD is still stubbed here (never the real
+  # scripts/xq.sh) so this is safe to run on a machine with Xcode open -
+  # if the DRY_RUN guard in quit_xcode_if_needed were ever removed, this
+  # would invoke the stub and quit.log would appear.
+  _h="$(_setup_fixture)"
+  it "DRY_RUN does not quit Xcode even when Xcode is running"
+  DRY_RUN=1 XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=1 \
+    XCODE_CLEAN_QUIT_CMD="$_quit_stub" XCODE_CLEAN_SIMCTL_CMD="true" \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
+    QUIT_MARKER="$_h/quit.log" \
+    ORDER_CHECK_DIR="$_h/Library/Developer/Xcode/DerivedData" \
+    bash "$REPO_ROOT/scripts/xcl-run.sh" all >/dev/null
+  assert_missing "$_h/quit.log"
 
   it "an unknown target id fails loudly"
   assert_fails env XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
     bash "$REPO_ROOT/scripts/xcl-run.sh" not-a-target
 
   it "a missing argument fails loudly"
   assert_fails env XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
     bash "$REPO_ROOT/scripts/xcl-run.sh"
 
   rm -rf "$_quit_dir"
