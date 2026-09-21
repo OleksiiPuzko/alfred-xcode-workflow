@@ -1,5 +1,12 @@
 // Renders the workflow icon. Build-time only - the workflow itself has no
 // Swift dependency. Run: swift tools/make-icon.swift icon.png
+//
+// `side` below is 512, but the PNG this actually writes comes out
+// 1024x1024: NSImage/tiffRepresentation renders at the screen's Retina
+// (@2x) backing scale on Apple Silicon, not at the logical point size
+// requested. Alfred only requires a square icon, not an exact pixel size,
+// so this is harmless - documented here so the size isn't mistaken for a
+// bug next time someone reads this file.
 import AppKit
 
 let outputPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "icon.png"
