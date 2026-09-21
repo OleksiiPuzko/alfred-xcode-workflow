@@ -110,7 +110,8 @@ resolve_path() {
 # exactly one gate and everything destructive passes through it.
 
 validate_target_path() {
-  local path="${1:-}" resolved home_resolved allowed rel
+  local path="${1:-}" resolved home_resolved allowed rel \
+        _id _label _in_all _method _count _emoji
 
   if [ -z "$path" ]; then
     printf 'refusing to delete an empty path\n' >&2
@@ -126,6 +127,17 @@ validate_target_path() {
 
   resolved="$(resolve_path "$path")"
   home_resolved="$(resolve_path "$XCODE_CLEAN_HOME")"
+
+  # resolve_path returns an empty string when it cannot `cd` into a
+  # directory (e.g. permission denied on XCODE_CLEAN_HOME itself). Left
+  # unchecked, an empty home_resolved turns the containment pattern below
+  # into the degenerate glob "/*", which matches almost any absolute path -
+  # the containment guard would silently stop containing anything. Fail
+  # closed instead.
+  if [ -z "$resolved" ] || [ -z "$home_resolved" ]; then
+    printf 'refusing to delete: path resolution failed\n' >&2
+    return 1
+  fi
 
   case "$resolved" in
     "$home_resolved"/*) ;;
@@ -166,7 +178,7 @@ safe_rm() {
   validate_target_path "$path" || return 1
   [ -e "$path" ] || return 0
   if [ "$DRY_RUN" = "1" ]; then
-    printf 'DRY_RUN: rm -rf %s\n' "$path"
+    printf 'DRY_RUN: rm -rf %s\n' "$path" >&2
     return 0
   fi
   rm -rf "$path"
@@ -185,7 +197,7 @@ trash_path() {
   fi
 
   if [ "$DRY_RUN" = "1" ]; then
-    printf 'DRY_RUN: mv %s -> %s\n' "$path" "$dest"
+    printf 'DRY_RUN: mv %s -> %s\n' "$path" "$dest" >&2
     return 0
   fi
   mkdir -p "$trash"

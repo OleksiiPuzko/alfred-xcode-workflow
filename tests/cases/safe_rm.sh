@@ -95,3 +95,189 @@ _safe_rm_cases() {
   rm -rf "$_outside"
 }
 _safe_rm_cases
+
+# --- Review fix: DRY_RUN notices must land on stderr, not stdout -----------
+#
+# stdout is a typed channel elsewhere in the workflow (Alfred JSON from
+# xcl-filter.sh, a one-line summary from xcl-run.sh); a free-text DRY_RUN
+# notice on stdout would corrupt whatever a caller is parsing there.
+_dry_run_channel_case() {
+  local XCODE_CLEAN_HOME="$_fixture" _dd_ch _arch_ch _stdout_only _stderr_only
+
+  . "$REPO_ROOT/scripts/lib/common.sh"
+
+  _dd_ch="$(target_path derived-data)"
+  mkdir -p "$_dd_ch/ChannelProbe-xyz"
+
+  it "DRY_RUN safe_rm writes nothing to stdout"
+  _stdout_only="$(_dry_run_safe_rm "$_dd_ch" 2>/dev/null)"
+  assert_eq "$_stdout_only" ""
+
+  it "DRY_RUN safe_rm's notice is still visible on stderr"
+  _stderr_only="$(_dry_run_safe_rm "$_dd_ch" 2>&1 1>/dev/null)"
+  assert_contains "$_stderr_only" "DRY_RUN"
+
+  _arch_ch="$(target_path archives)"
+  mkdir -p "$_arch_ch"
+
+  it "DRY_RUN trash_path writes nothing to stdout"
+  _stdout_only="$(_dry_run_trash_path "$_arch_ch" 2>/dev/null)"
+  assert_eq "$_stdout_only" ""
+
+  it "DRY_RUN trash_path's notice is still visible on stderr"
+  _stderr_only="$(_dry_run_trash_path "$_arch_ch" 2>&1 1>/dev/null)"
+  assert_contains "$_stderr_only" "DRY_RUN"
+}
+_dry_run_channel_case
+
+# --- Review fix: validate_target_path must fail closed when resolve_path
+# cannot resolve a directory ------------------------------------------------
+#
+# resolve_path returns "" when it cannot `cd` into a directory (e.g.
+# XCODE_CLEAN_HOME loses its execute bit). Left unguarded, an empty
+# home_resolved turns the containment pattern "$home_resolved/*" into the
+# degenerate glob "/*", which matches almost any absolute path, and the
+# allowlist's "$home_resolved/$rel" candidates degrade to root-anchored
+# paths like "/Library/Developer/Xcode/Archives".
+#
+# Reproducing the real trigger (chmod off the execute bit) is unsafe to rely
+# on here - it is a no-op when the test runs as root, and mutates a fixture
+# directory's permissions mid-suite. Instead resolve_path is stubbed to
+# fail exactly the way it does in that scenario - returning "" only for
+# XCODE_CLEAN_HOME - while every other path still resolves for real. A
+# canary target's relpath is deliberately set to the fixture's own absolute
+# path with its leading slash stripped, so that once home_resolved
+# degenerates to "", the allowlist's "$home_resolved/$rel" reconstruction
+# collapses back to the canary's real absolute path - reproducing the
+# fail-open chain end to end without ever touching a path outside the
+# fixture (never a real /Library).
+_stub_resolve_path_home_unresolvable() {
+  eval "$(declare -f resolve_path | sed '1s/.*/_real_resolve_path ()/')"
+  resolve_path() {
+    if [ "$1" = "$XCODE_CLEAN_HOME" ]; then
+      printf ''
+    else
+      _real_resolve_path "$1"
+    fi
+  }
+}
+
+_restore_resolve_path() {
+  eval "$(declare -f _real_resolve_path | sed '1s/.*/resolve_path ()/')"
+  unset -f _real_resolve_path
+}
+
+_stub_target_table_with_canary() {
+  eval "$(declare -f target_table | sed '1s/.*/_real_target_table ()/')"
+  target_table() {
+    printf 'canary|Canary|%s|yes|rm|entries|X\n' "${_fixture#/}/canary"
+  }
+}
+
+_restore_target_table_from_canary() {
+  eval "$(declare -f _real_target_table | sed '1s/.*/target_table ()/')"
+  unset -f _real_target_table
+}
+
+_fail_open_case() {
+  local XCODE_CLEAN_HOME="$_fixture"
+  . "$REPO_ROOT/scripts/lib/common.sh"
+
+  mkdir -p "$_fixture/canary"
+  _stub_target_table_with_canary
+  _stub_resolve_path_home_unresolvable
+
+  it "safe_rm refuses a legitimate-looking target when XCODE_CLEAN_HOME cannot be resolved"
+  safe_rm "$_fixture/canary"
+  assert_exists "$_fixture/canary"
+
+  _restore_resolve_path
+  _restore_target_table_from_canary
+  rm -rf "$_fixture/canary"
+}
+_fail_open_case
+
+# --- Review finding 2: independently isolate the protected-directory guard
+# and the literal-root guard -------------------------------------------------
+#
+# Under the real target table, "safe_rm refuses ~/Library" and "safe_rm
+# refuses ~/Library/Developer" (in _safe_rm_cases above) pass even with the
+# protected-directory block deleted: neither path is any row's relpath, so
+# the allowlist's final fallthrough refuses them anyway. To isolate the
+# protected-directory guard itself, target_table is stubbed so its only two
+# rows ARE "Library" and "Library/Developer" - if the guard is gone, the
+# allowlist would then authorize them, and these assertions would flip to
+# failure.
+_stub_target_table_with_protected_dirs() {
+  eval "$(declare -f target_table | sed '1s/.*/_real_target_table ()/')"
+  target_table() {
+    printf 'stub-lib|Library|Library|yes|rm|entries|X\n'
+    printf 'stub-libdev|Library Developer|Library/Developer|yes|rm|entries|X\n'
+  }
+}
+
+_restore_target_table_from_protected_dirs() {
+  eval "$(declare -f _real_target_table | sed '1s/.*/target_table ()/')"
+  unset -f _real_target_table
+}
+
+_protected_dir_isolation_case() {
+  local XCODE_CLEAN_HOME="$_fixture"
+  . "$REPO_ROOT/scripts/lib/common.sh"
+
+  mkdir -p "$XCODE_CLEAN_HOME/Library/Developer"
+  _stub_target_table_with_protected_dirs
+
+  it "validate_target_path refuses ~/Library even when the allowlist alone would authorize it"
+  assert_fails validate_target_path "$XCODE_CLEAN_HOME/Library"
+
+  it "validate_target_path refuses ~/Library/Developer even when the allowlist alone would authorize it"
+  assert_fails validate_target_path "$XCODE_CLEAN_HOME/Library/Developer"
+
+  _restore_target_table_from_protected_dirs
+}
+_protected_dir_isolation_case
+
+# validate_target_path (not safe_rm) is used deliberately here: this
+# assertion exists to probe a "/"-as-input edge case, and even with full
+# confidence the guard holds, there is no reason to route that probe through
+# the function that would actually call `rm -rf` if it didn't.
+#
+# NOTE: verified empirically (see fix report) that this does NOT isolate the
+# literal "/" check the way the stubbed-table cases above isolate the
+# protected-directory block. With XCODE_CLEAN_HOME=/, the containment
+# guard's pattern "$home_resolved/*" becomes "//*", which "/" itself (one
+# character) can never match - so the containment guard alone already
+# refuses "/" here, with or without the literal check. This is kept as a
+# real edge-case regression test (home set to the filesystem root), not as
+# proof the literal-root guard is load-bearing in isolation.
+_root_home_case() {
+  local XCODE_CLEAN_HOME="/"
+  . "$REPO_ROOT/scripts/lib/common.sh"
+
+  it "validate_target_path refuses / when XCODE_CLEAN_HOME is itself /"
+  assert_fails validate_target_path "/"
+}
+_root_home_case
+
+# --- Review finding 4: the allowlist loop's read variables must not leak
+# into the caller ------------------------------------------------------------
+#
+# `while IFS='|' read -r _id _label rel _in_all _method _count _emoji` inside
+# validate_target_path assigns six names beyond the ones `local` declared.
+# Undeclared assignments inside a bash function are just global assignments,
+# so after any safe_rm/trash_path call those six would hold the fields of
+# whichever table row last ran through the loop - visible to, and easily
+# confused with, a caller's own same-named variables (Tasks 4-7 iterate
+# target_table with these exact names).
+_no_leak_case() {
+  local XCODE_CLEAN_HOME="$_fixture"
+  . "$REPO_ROOT/scripts/lib/common.sh"
+
+  mkdir -p "$XCODE_CLEAN_HOME/Library/Developer/Xcode/DerivedData"
+
+  it "safe_rm does not leak the allowlist loop's read variables to the caller"
+  safe_rm "$XCODE_CLEAN_HOME/Library/Developer/Xcode/DerivedData"
+  assert_eq "${_id:-}${_label:-}${_in_all:-}${_method:-}${_count:-}${_emoji:-}" ""
+}
+_no_leak_case
