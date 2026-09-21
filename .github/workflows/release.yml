@@ -17,7 +17,6 @@ jobs:
       - name: Build the bundle
         run: make package
       - name: Attach to release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build/Xcode-Cleanup.alfredworkflow
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/Xcode-Cleanup.alfredworkflow --generate-notes
