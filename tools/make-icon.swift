@@ -67,23 +67,26 @@ let plate = NSBezierPath(
 cg.saveGState()
 plate.addClip()
 
-// Xcode-blue field, light at the top.
-gradient([rgb(74, 156, 247), rgb(12, 62, 166)]).draw(in: plate.bounds, angle: -90)
+// Field colours sampled from Xcode's own plate: cyan-azure at the top,
+// easing to royal blue at the bottom.
+gradient([rgb(0, 185, 255), rgb(0, 165, 255), rgb(42, 140, 255)])
+    .draw(in: plate.bounds, angle: -90)
 
-// Gloss across the upper third.
-gradient([NSColor(white: 1, alpha: 0.16), NSColor(white: 1, alpha: 0)])
-    .draw(in: NSRect(x: 0, y: s * 0.58, width: s, height: s * 0.42), angle: -90)
+// Blueprint grid, ruled in quarters like Xcode's.
+NSColor(white: 1, alpha: 0.11).setStroke()
+let grid = NSBezierPath()
+grid.lineWidth = s * 0.0075
+for f in [CGFloat(0.25), 0.50, 0.75] {
+    grid.move(to: CGPoint(x: s * f, y: 0))
+    grid.line(to: CGPoint(x: s * f, y: s))
+    grid.move(to: CGPoint(x: 0, y: s * f))
+    grid.line(to: CGPoint(x: s, y: s * f))
+}
+grid.stroke()
 
-// Soft radial light behind the tool. Radial rather than a gradient in a
-// sub-rect, which would show its own edge where the rect stops.
-gradient([rgb(255, 255, 255, 0.13), rgb(255, 255, 255, 0)])
-    .draw(
-        fromCenter: CGPoint(x: s * 0.34, y: s * 0.72),
-        radius: 0,
-        toCenter: CGPoint(x: s * 0.34, y: s * 0.72),
-        radius: s * 0.78,
-        options: []
-    )
+// Rim light along the top edge.
+gradient([NSColor(white: 1, alpha: 0.40), NSColor(white: 1, alpha: 0)])
+    .draw(in: NSRect(x: 0, y: s * 0.90, width: s, height: s * 0.10), angle: -90)
 
 cg.restoreGState()
 
