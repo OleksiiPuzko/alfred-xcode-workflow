@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: make test
+      - name: Shellcheck
+        run: |
+          brew install shellcheck
+          make lint
+      - name: Validate workflow plist
+        run: plutil -lint info.plist
+      - name: Build the bundle
+        run: make package

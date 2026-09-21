@@ -8,7 +8,7 @@ test:
 
 lint:
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck scripts/*.sh scripts/lib/*.sh tests/run.sh; \
+		shellcheck -x scripts/*.sh scripts/lib/*.sh tests/run.sh; \
 	else \
 		echo "shellcheck not installed - skipping"; \
 	fi
