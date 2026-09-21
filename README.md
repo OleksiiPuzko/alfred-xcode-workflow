@@ -78,7 +78,9 @@ DRY_RUN=1 ./scripts/xcl-run.sh all
 even for the rows that would normally quit it first. Each action it would
 have taken is logged to stderr as `DRY_RUN: ...`; the one-line summary on
 stdout is prefixed `DRY_RUN:` too, so scripts consuming stdout still see
-exactly one line.
+exactly one line. A dry run still exits non-zero for a target that would be
+refused — the refusal check below runs regardless of `DRY_RUN`, only the
+delete itself is skipped.
 
 Every delete passes through `safe_rm` in `scripts/lib/common.sh`, which refuses
 any path that is not one of the known targets, resolves symlinks before
