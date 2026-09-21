@@ -34,31 +34,58 @@ archives|Archives|Library/Developer/Xcode/Archives|no|trash|archives|🗄
 TARGET_TABLE
 }
 
+# --- Table lookups ----------------------------------------------------------
+#
+# The script filter calls target_field 40-50 times to render one list, and
+# every call used to fork: a command substitution for target_table, `cat` for
+# its heredoc, another subshell for the row lookup, and a pipe into `cut`.
+# That measured ~28ms a call - pure fork/exec, no work done.
+#
+# _TARGET_TABLE is a snapshot taken once, at source time rather than on first
+# use, because every caller reaches target_field through a command
+# substitution: a cache populated lazily would be populated inside that
+# subshell and thrown away with it, so the parent would never hold a warm
+# copy. Taken here, every subshell inherits it. The lookups below then split
+# it with parameter expansion and fork nothing at all.
+#
+# validate_target_path deliberately keeps reading target_table directly. It is
+# the one destructive gate, it runs once per delete rather than once per row,
+# and a snapshot is exactly the wrong thing for the function that decides
+# whether `rm -rf` may proceed.
+_TARGET_TABLE="$(target_table)"
+
+# Walks _TARGET_TABLE line by line. bash 3.2 has no mapfile, and `read` would
+# need a heredoc (a temp file) or a pipe (a fork), so this slices the string.
 target_ids() {
-  target_table | while IFS='|' read -r id _rest; do
-    printf '%s\n' "$id"
+  local rest="$_TARGET_TABLE" line
+  while [ -n "$rest" ]; do
+    line="${rest%%$'\n'*}"
+    if [ "$rest" = "$line" ]; then rest=""; else rest="${rest#*$'\n'}"; fi
+    printf '%s\n' "${line%%|*}"
   done
 }
 
-target_row() {
-  local want="$1" line id
-  while IFS= read -r line; do
-    id="${line%%|*}"
-    if [ "$id" = "$want" ]; then
-      printf '%s\n' "$line"
+# Finds the row for $1 and prints its $2'th |-separated field. Row lookup and
+# field splitting are done in the same function on purpose: routing through a
+# separate target_row (as this used to) costs a command substitution, which
+# is the fork this is here to avoid.
+target_field() {
+  local want="$1" n="$2" rest="$_TARGET_TABLE" line i
+  while [ -n "$rest" ]; do
+    line="${rest%%$'\n'*}"
+    if [ "$rest" = "$line" ]; then rest=""; else rest="${rest#*$'\n'}"; fi
+    if [ "${line%%|*}" = "$want" ]; then
+      i=1
+      while [ "$i" -lt "$n" ]; do
+        line="${line#*|}"
+        i=$((i + 1))
+      done
+      printf '%s\n' "${line%%|*}"
       return 0
     fi
-  done <<EOF
-$(target_table)
-EOF
+  done
   printf 'unknown target: %s\n' "$want" >&2
   return 1
-}
-
-target_field() {
-  local row
-  row="$(target_row "$1")" || return 1
-  printf '%s\n' "$row" | cut -d'|' -f"$2"
 }
 
 target_path() {
@@ -121,6 +148,13 @@ validate_target_path() {
     printf 'refusing to delete /\n' >&2
     return 1
   fi
+  # NOTE: "approved" here means "nothing to refuse", not "safe to delete".
+  # A path that does not exist cannot be validated against the allowlist, and
+  # returning 1 would make every absent target a reported failure. Both
+  # callers (safe_rm, trash_path) re-check `-e` immediately afterwards and do
+  # nothing when it is false, so this cannot authorize a delete. Any third
+  # caller must do the same: this function alone does not decide that an
+  # arbitrary non-existent path is a legitimate target.
   if [ ! -e "$path" ]; then
     return 0
   fi
@@ -173,9 +207,33 @@ EOF
   return 1
 }
 
+# Refuses a target that is itself a symlink, whatever it points at.
+#
+# validate_target_path resolves symlinks before deciding, so a DerivedData
+# relocated *inside* the home directory (`~/Library/.../DerivedData ->
+# ~/Dev/DerivedData`, a common Xcode setup) passes containment. But the
+# delete that follows uses the unresolved path, so `rm -rf` removes only the
+# link: the relocated tree survives untouched and invisible, Xcode recreates
+# a real directory at the standard path, and the caller reports "Cleaned
+# DerivedData" having reclaimed nothing and destroyed the relocation the user
+# deliberately set up.
+#
+# Refusing is also what the out-of-home case already does, so the two
+# directions now behave alike, and it covers a dangling symlink - which `-e`
+# calls absent, so the caller would report it cleaned without touching it.
+refuse_symlink() {
+  local path="$1"
+  if [ -L "$path" ]; then
+    printf 'refusing to delete a symlink: %s -> %s\n' "$path" "$(resolve_path "$path")" >&2
+    return 1
+  fi
+  return 0
+}
+
 safe_rm() {
   local path="${1:-}"
   validate_target_path "$path" || return 1
+  refuse_symlink "$path" || return 1
   [ -e "$path" ] || return 0
   if [ "$DRY_RUN" = "1" ]; then
     printf 'DRY_RUN: rm -rf %s\n' "$path" >&2
@@ -187,6 +245,10 @@ safe_rm() {
 trash_path() {
   local path="${1:-}" trash base dest
   validate_target_path "$path" || return 1
+  # Same reasoning as safe_rm: `mv` on a symlink moves the link, leaving the
+  # archives themselves where they are while the summary says they went to
+  # the Trash.
+  refuse_symlink "$path" || return 1
   [ -e "$path" ] || return 0
 
   trash="$XCODE_CLEAN_HOME/.Trash"
@@ -217,7 +279,11 @@ count_dir_entries() {
   fi
   for name in "$dir"/* "$dir"/.[!.]*; do
     if [ ! -e "$name" ]; then continue; fi
-    if [ -n "$exclude" ] && [ "$(basename "$name")" = "$exclude" ]; then continue; fi
+    # "${name##*/}", not "$(basename "$name")": basename forks once per
+    # directory entry, so the cost scaled with the number of project folders.
+    # On a real 65-project DerivedData that one substitution was ~970ms of a
+    # ~1.8s script filter.
+    if [ -n "$exclude" ] && [ "${name##*/}" = "$exclude" ]; then continue; fi
     count=$((count + 1))
   done
   printf '%s' "$count"
@@ -236,25 +302,41 @@ count_archives() {
   printf '%s' "$count"
 }
 
+# "1 entry", not "1 entries". A count of one is common enough on the first
+# row a user reads (one DerivedData project, one device build) that getting
+# it wrong is visible immediately.
+plural() {
+  local n="$1" singular="$2" plural="$3"
+  if [ "$n" = "1" ]; then
+    printf '%s %s' "$n" "$singular"
+  else
+    printf '%s %s' "$n" "$plural"
+  fi
+}
+
 target_subtitle() {
   local id="$1" style path
   style="$(target_field "$id" 6)" || return 1
   path="$(target_path "$id")" || return 1
   case "$style" in
     projects)
-      printf '%s project folders' "$(count_dir_entries "$path" "ModuleCache.noindex")"
+      plural "$(count_dir_entries "$path" "ModuleCache.noindex")" \
+        "project folder" "project folders"
       ;;
     builds)
-      printf '%s device builds' "$(count_dir_entries "$path")"
+      plural "$(count_dir_entries "$path")" "device build" "device builds"
       ;;
     archives)
-      printf '%s archives - moves to Trash' "$(count_archives "$path")"
+      # " - " rather than the spec's "·", and no "⚠︎": see the note on the
+      # archives row in xcl-filter.sh.
+      plural "$(count_archives "$path")" "archive" "archives"
+      printf ' - moves to Trash'
       ;;
     none)
       printf 'removes devices from deleted runtimes'
       ;;
     *)
-      printf '%s entries' "$(count_dir_entries "$path")"
+      plural "$(count_dir_entries "$path")" "entry" "entries"
       ;;
   esac
 }

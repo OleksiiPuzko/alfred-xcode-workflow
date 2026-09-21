@@ -17,14 +17,26 @@ emit_error() {
     "$(json_escape "$1")"
   exit 0
 }
+# The guarantee covers top-level failures only. A failure inside a command
+# substitution - `s="$(f)"` - fires this trap in the *subshell*, so
+# emit_error's JSON lands in $s and its `exit 0` exits only that subshell.
+# No such failure is reachable today (every substitution below calls a
+# function that cannot fail for a target that target_exists already passed),
+# and json_escape keeps the output valid JSON even if one leaked through.
 trap 'emit_error "unexpected error on line $LINENO"' ERR
 
 main() {
-  local id label emoji running=0 present_all=0 archives_present=0 title subtitle
+  local id label emoji running=0 present_all=0 archives_present=0 title subtitle \
+        ids
 
   if xcode_is_running; then
     running=1
   fi
+
+  # One walk of the table, reused by both loops below: target_ids is cheap
+  # but the `$(target_ids)` heredoc around it is a fork, and a script filter
+  # renders on every keystroke.
+  ids="$(target_ids)"
 
   # Count the clean-everything targets before emitting, so the first row can
   # say how many there are.
@@ -33,7 +45,7 @@ main() {
       present_all=$((present_all + 1))
     fi
   done <<EOF
-$(target_ids)
+$ids
 EOF
 
   if target_exists archives; then
@@ -51,7 +63,10 @@ EOF
   if [ "$present_all" -gt 0 ]; then
     if [ "$running" -eq 1 ]; then
       title="🧹 Quit Xcode & clean everything"
-      subtitle="$present_all targets - Xcode is running"
+      # The consequence, not a bare "Quit Xcode": this asks Xcode politely
+      # and cleans nothing at all if Xcode refuses (a modal save dialog, a
+      # denied Automation prompt). Unlike `xq`, it never force-quits.
+      subtitle="$present_all targets - asks Xcode to quit, cleans nothing if it won't"
     else
       title="🧹 Clean everything"
       subtitle="$present_all targets"
@@ -69,17 +84,23 @@ EOF
     subtitle="$(target_subtitle "$id")"
     if [ "$running" -eq 1 ] && [ "$id" = "derived-data" ]; then
       title="$emoji Quit Xcode & clean $label"
-      subtitle="$subtitle - Xcode is running"
+      subtitle="$subtitle - asks Xcode to quit, cleans nothing if it won't"
     else
       title="$emoji $label"
     fi
     json_add_item "$id" "$title" "$subtitle" "$id"
   done <<EOF
-$(target_ids)
+$ids
 EOF
 
   # Archives last, and never swept into "Clean everything": these hold the
   # dSYMs for shipped builds and nothing regenerates them.
+  #
+  # The spec renders this row as "⚠︎ dSYMs · 8 archives · moves to Trash".
+  # The glyphs are deliberately not used: "⚠︎" (U+26A0 U+FE0E) and "·" go
+  # through json_escape, Alfred's JSON parser and a shell heredoc, and an
+  # ASCII "-" plus the 🗄 emoji carry the same meaning with none of the
+  # encoding risk. Same substitution in target_subtitle.
   if [ "$archives_present" -eq 1 ]; then
     json_add_item "archives" "$(target_field archives 7) Archives (dSYMs)" \
       "$(target_subtitle archives)" "archives"

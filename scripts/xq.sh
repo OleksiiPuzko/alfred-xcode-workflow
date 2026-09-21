@@ -8,6 +8,13 @@
 # Deliberately standalone: does not source common.sh. Task 7's executor
 # invokes this as a subprocess before cleaning DerivedData, and deleting
 # DerivedData underneath a running Xcode corrupts its index.
+#
+# Three modes:
+#   (no flag)         AppleScript quit -> SIGTERM -> SIGKILL. Typing `xq`
+#                     is choosing a force-quit command.
+#   --force           straight to SIGKILL.
+#   --graceful-only   AppleScript quit, then give up. Used by xcl-run.sh,
+#                     which aborts the whole clean if Xcode stays alive.
 
 if [ -z "${XQ_LIB_ONLY:-}" ]; then
   set -euo pipefail
@@ -22,8 +29,17 @@ xq_pids() {
   pgrep -x "$1" 2>/dev/null || true
 }
 
+# The exit status matters and must not be discarded. A denied (or simply
+# unanswered) Automation/TCC prompt - "Alfred wants to control Xcode" - fails
+# here, and is otherwise indistinguishable from a successful quit request. The
+# standalone ladder still escalates afterwards, but at least says why; the
+# --graceful-only path treats a failure here as "Xcode did not quit".
 xq_applescript_quit() {
-  osascript -e 'tell application "Xcode" to quit' >/dev/null 2>&1 || true
+  if osascript -e 'tell application "Xcode" to quit' >/dev/null 2>&1; then
+    return 0
+  fi
+  printf 'xq: could not ask Xcode to quit (Automation permission denied, or Xcode is not scriptable)\n' >&2
+  return 1
 }
 
 xq_signal() {
@@ -52,21 +68,42 @@ xq_wait_for_exit() {
 }
 
 main() {
-  local force=0 helper reaped=0
+  local force=0 graceful_only=0 helper reaped=0
 
-  if [ "${1:-}" = "--force" ]; then
-    force=1
-  fi
+  case "${1:-}" in
+    --force) force=1 ;;
+    # Asks politely and gives up rather than escalating. This is the mode
+    # `xcl` uses: someone who typed `xq` chose a force-quit command, but
+    # someone who picked "Quit Xcode & clean everything" off a cache-cleaning
+    # list did not - and a modal "save the changes?" sheet, which the
+    # AppleScript quit itself raises, looks exactly like a hang to the
+    # escalation ladder. SIGTERM does not run a Cocoa app's
+    # applicationShouldTerminate, so neither signal is graceful; escalating
+    # here would destroy the one non-regenerable thing this workflow can
+    # touch. Refusing to clean is the correct outcome instead.
+    --graceful-only) graceful_only=1 ;;
+    "") ;;
+    *)
+      printf 'usage: xq.sh [--force|--graceful-only]\n' >&2
+      return 2
+      ;;
+  esac
 
   if ! xq_alive Xcode; then
     printf "Xcode wasn't running\n"
     return 0
   fi
 
-  if [ "$force" -eq 1 ]; then
+  if [ "$graceful_only" -eq 1 ]; then
+    if ! xq_applescript_quit || ! xq_wait_for_exit Xcode "$XQ_GRACEFUL_POLLS"; then
+      # Xcode is still there, so its helpers are still in use: reap nothing.
+      printf "Xcode wouldn't quit\n"
+      return 1
+    fi
+  elif [ "$force" -eq 1 ]; then
     xq_signal KILL Xcode
   else
-    xq_applescript_quit
+    xq_applescript_quit || true
     if ! xq_wait_for_exit Xcode "$XQ_GRACEFUL_POLLS"; then
       xq_signal TERM Xcode
       if ! xq_wait_for_exit Xcode "$XQ_TERM_POLLS"; then

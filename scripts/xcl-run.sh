@@ -15,17 +15,26 @@ SIMCTL_CMD="${XCODE_CLEAN_SIMCTL_CMD:-}"
 # so the summary line can truthfully say so.
 QUIT_PERFORMED=0
 
+# Returns non-zero when Xcode was running and would not go away. Nobody who
+# asked to delete regenerable caches also asked to lose unsaved source, so
+# --graceful-only is used here and a refusal aborts the run rather than
+# escalating to SIGTERM/SIGKILL the way a bare `xq` does. DerivedData will
+# still be there next time.
 quit_xcode_if_needed() {
   if xcode_is_running; then
     # DRY_RUN must never touch the real Xcode process. Without this guard,
     # `DRY_RUN=1 xcl-run.sh all` with Xcode running would still shell out to
-    # xq.sh, which escalates AppleScript quit -> SIGTERM -> SIGKILL - the
-    # opposite of "inert".
+    # xq.sh, which asks Xcode to quit for real - the opposite of "inert".
     if [ "$DRY_RUN" = "1" ]; then
       printf 'DRY_RUN: quit Xcode\n' >&2
       return 0
     fi
-    "$QUIT_CMD" >/dev/null 2>&1 || true
+    # stdout is swallowed (xq.sh prints its own summary line, and this
+    # script's stdout carries exactly one line of its own); stderr is let
+    # through so a denied Automation prompt is visible in Alfred's debugger.
+    if ! "$QUIT_CMD" --graceful-only >/dev/null; then
+      return 1
+    fi
     QUIT_PERFORMED=1
   fi
 }
@@ -67,7 +76,7 @@ clean_one() {
 }
 
 main() {
-  local arg="${1:-}" id cleaned=0 failed=0 prefix="" suffix=""
+  local arg="${1:-}" id ids cleaned=0 failed=0 prefix="" suffix=""
 
   if [ -z "$arg" ]; then
     printf 'usage: xcl-run.sh <target-id|all>\n' >&2
@@ -79,10 +88,14 @@ main() {
   fi
 
   if [ "$arg" = "all" ]; then
-    quit_xcode_if_needed
+    if ! quit_xcode_if_needed; then
+      printf "%sXcode wouldn't quit - nothing cleaned\n" "$prefix"
+      return 1
+    fi
     if [ "$QUIT_PERFORMED" = "1" ]; then
       suffix=" (Xcode quit)"
     fi
+    ids="$(target_ids)"
     while IFS= read -r id; do
       [ "$(target_field "$id" 4)" = "yes" ] || continue
       target_exists "$id" || continue
@@ -95,7 +108,7 @@ main() {
         failed=$((failed + 1))
       fi
     done <<EOF
-$(target_ids)
+$ids
 EOF
     if [ "$failed" -gt 0 ]; then
       printf '%sCleaned %s targets, %s failed%s\n' "$prefix" "$cleaned" "$failed" "$suffix"
@@ -108,7 +121,10 @@ EOF
   target_field "$arg" 1 >/dev/null || return 1
 
   if [ "$arg" = "derived-data" ]; then
-    quit_xcode_if_needed
+    if ! quit_xcode_if_needed; then
+      printf "%sXcode wouldn't quit - nothing cleaned\n" "$prefix"
+      return 1
+    fi
     if [ "$QUIT_PERFORMED" = "1" ]; then
       suffix=" (Xcode quit)"
     fi
