@@ -131,6 +131,26 @@ print(target["config"].get("script"))
 PY
 )" "$_expected"
 
+  # scriptargtype decides whether Alfred hands the Run Script object the
+  # selected row's `arg` as $1 (0, "with input as argv") or substitutes it
+  # into the script text as {query} (1). The script is
+  # `./scripts/xcl-run.sh "$1"`, so it must be 0. Get this wrong and
+  # xcl-run.sh is invoked with an empty argument: it fails safe, printing
+  # `usage:` and exiting 1, but every delete silently stops working and
+  # nothing else in this repo would notice. The script filter object's own
+  # scriptargtype is a different setting on a different object and is
+  # deliberately not pinned here.
+  it "the run script takes its argument as argv, not as {query}"
+  assert_eq "$(python3 - "$_json_file" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+objs = {o["uid"]: o for o in d["objects"]}
+sf_uid = next(o["uid"] for o in d["objects"] if o["type"] == "alfred.workflow.input.scriptfilter")
+target = objs[d["connections"][sf_uid][0]["destinationuid"]]
+print(target["config"].get("scriptargtype"))
+PY
+)" "0"
+
   it "all three terminal paths (run, plain quit, forced quit) reach the notification object"
   assert_eq "$(python3 - "$_json_file" <<'PY'
 import json, sys

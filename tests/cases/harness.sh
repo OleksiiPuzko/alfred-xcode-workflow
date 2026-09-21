@@ -87,3 +87,60 @@ bash "$_sandbox/tests/run.sh" >/dev/null 2>&1
 assert_eq "$(_marker_glob_count)" "$_markers_before"
 
 rm -rf "$_sandbox"
+
+# The EXIT trap in tests/run.sh sweeps the fixture homes make_fixture_home
+# handed out - roughly fifteen mktemp directories per run were otherwise left
+# in TMPDIR forever. Proven by running the sandboxed copy and counting, so
+# these fail if the trap is removed. The trap must also not touch the
+# runner's exit status, which is what gates CI: bash preserves it across an
+# EXIT trap only as long as the trap does not `exit` itself, so both the
+# passing and the failing case are pinned below.
+
+_fixture_glob_count() {
+  ls -d "${TMPDIR:-/tmp}"/xcodeclean-fixture.* 2>/dev/null | wc -l | tr -d ' '
+}
+
+_sandbox="$(_runner_sandbox)"
+cat > "$_sandbox/tests/cases/leaky.sh" <<'CASE'
+_leaky_fixture="$(make_fixture_home)"
+it "the sandboxed case built a fixture home"
+assert_exists "$_leaky_fixture"
+CASE
+
+it "a sandboxed run that allocates a fixture home still exits zero"
+_fixtures_before="$(_fixture_glob_count)"
+bash "$_sandbox/tests/run.sh" >/dev/null 2>&1
+assert_eq "$?" "0"
+
+it "the sandboxed run leaves no fixture home behind"
+assert_eq "$(_fixture_glob_count)" "$_fixtures_before"
+
+_fixture_list_glob_count() {
+  ls -d "${TMPDIR:-/tmp}"/xcodeclean-fixture-list.* 2>/dev/null | wc -l | tr -d ' '
+}
+
+it "a sandboxed run's fixture list file does not survive it either"
+_lists_before="$(_fixture_list_glob_count)"
+bash "$_sandbox/tests/run.sh" >/dev/null 2>&1
+assert_eq "$(_fixture_list_glob_count)" "$_lists_before"
+
+rm -rf "$_sandbox"
+
+# Same again with a genuinely failing case: the cleanup trap must not mask
+# the non-zero status.
+_sandbox="$(_runner_sandbox)"
+cat > "$_sandbox/tests/cases/leaky_fail.sh" <<'CASE'
+_leaky_fixture="$(make_fixture_home)"
+it "a failing case alongside a fixture home"
+assert_eq "a" "b"
+CASE
+
+it "the cleanup trap does not mask a failing run's exit status"
+_fixtures_before="$(_fixture_glob_count)"
+bash "$_sandbox/tests/run.sh" >/dev/null 2>&1
+assert_eq "$?" "1"
+
+it "a failing sandboxed run still cleans up its fixture home"
+assert_eq "$(_fixture_glob_count)" "$_fixtures_before"
+
+rm -rf "$_sandbox"

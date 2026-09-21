@@ -20,6 +20,34 @@ CURRENT_CASE="(unnamed)"
 # alongside TESTS_FAILED for the final exit status.
 _FAIL_MARKER="$(mktemp "${TMPDIR:-/tmp}/xcodeclean-test-failures.XXXXXX")"
 
+# Every fixture home make_fixture_home hands out is recorded here and removed
+# on exit. Case files cannot reliably remove their own: several are still
+# being read by assertions that run long after the file that created them,
+# and a run that dies mid-suite would skip any per-file cleanup anyway. Left
+# unswept, this leaked around 15 directories per run into TMPDIR forever.
+#
+# The trap deliberately does NOT call `exit`: bash preserves the script's
+# original exit status across an EXIT trap unless the trap exits itself, and
+# that status is what gates CI. Nothing in here may change it.
+_FIXTURE_LIST="$(mktemp "${TMPDIR:-/tmp}/xcodeclean-fixture-list.XXXXXX")"
+
+_cleanup() {
+  local dir
+  if [ -f "$_FIXTURE_LIST" ]; then
+    while IFS= read -r dir; do
+      # Belt and braces: only ever remove a directory whose name is one
+      # mktemp produced from make_fixture_home's own template.
+      case "${dir##*/}" in
+        xcodeclean-fixture.??????)
+          if [ -d "$dir" ]; then rm -rf "$dir"; fi
+          ;;
+      esac
+    done < "$_FIXTURE_LIST"
+  fi
+  rm -f "$_FIXTURE_LIST" "$_FAIL_MARKER"
+}
+trap _cleanup EXIT
+
 it() {
   CURRENT_CASE="$1"
 }
@@ -73,6 +101,7 @@ assert_missing() {
 make_fixture_home() {
   local h
   h="$(mktemp -d "${TMPDIR:-/tmp}/xcodeclean-fixture.XXXXXX")"
+  printf '%s\n' "$h" >> "$_FIXTURE_LIST"
   mkdir -p "$h/Library/Developer/Xcode/DerivedData"
   mkdir -p "$h/.Trash"
   printf '%s' "$h"
@@ -87,7 +116,7 @@ done
 
 _marker_has_failures=1
 [ -s "$_FAIL_MARKER" ] || _marker_has_failures=0
-rm -f "$_FAIL_MARKER"
+# The marker file itself is removed by the EXIT trap, alongside the fixtures.
 
 printf '\n%s passed, %s failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ] && [ "$_marker_has_failures" -eq 0 ]
