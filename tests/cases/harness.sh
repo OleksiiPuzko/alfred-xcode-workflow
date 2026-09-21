@@ -31,3 +31,59 @@ assert_missing "$_h/nope/not/here"
 
 it "REPO_ROOT points at a directory containing tests"
 assert_exists "$REPO_ROOT/tests/run.sh"
+
+# The failure-marker hardening in tests/run.sh: a failure recorded inside a
+# subshell mutates TESTS_FAILED in a forked child process, a mutation that is
+# lost when the subshell exits - so the runner's exit status must not rely on
+# TESTS_FAILED alone. Proven here by actually running a sandboxed copy of
+# tests/run.sh (not by inspecting its source) against fixture case files, so
+# these assertions fail if the hardening is ever removed or weakened.
+
+# Builds a throwaway REPO_ROOT-shaped tree containing a copy of the real
+# tests/run.sh, so it self-locates REPO_ROOT to the sandbox and only sources
+# whatever case files this helper drops into it.
+_runner_sandbox() {
+  local sandbox
+  sandbox="$(mktemp -d "${TMPDIR:-/tmp}/xcodeclean-runner-sandbox.XXXXXX")"
+  mkdir -p "$sandbox/tests/cases"
+  cp "$REPO_ROOT/tests/run.sh" "$sandbox/tests/run.sh"
+  printf '%s\n' "$sandbox"
+}
+
+_marker_glob_count() {
+  ls "${TMPDIR:-/tmp}"/xcodeclean-test-failures.* 2>/dev/null | wc -l | tr -d ' '
+}
+
+_sandbox="$(_runner_sandbox)"
+cat > "$_sandbox/tests/cases/swallowed.sh" <<'CASE'
+(
+  it "a failure inside a subshell"
+  assert_eq "a" "b"
+)
+CASE
+
+it "a subshell-swallowed failure still fails the sandboxed run"
+_sandbox_out="$(bash "$_sandbox/tests/run.sh" 2>&1)"
+assert_eq "$?" "1"
+
+it "the swallowed failure is invisible to the sandboxed run's own tally"
+assert_contains "$_sandbox_out" "0 passed, 0 failed"
+
+rm -rf "$_sandbox"
+
+_sandbox="$(_runner_sandbox)"
+cat > "$_sandbox/tests/cases/passing.sh" <<'CASE'
+it "a passing case"
+assert_eq "a" "a"
+CASE
+
+it "a sandboxed run with only passing cases still exits zero"
+bash "$_sandbox/tests/run.sh" >/dev/null 2>&1
+assert_eq "$?" "0"
+
+it "a sandboxed run's marker file does not survive it"
+_markers_before="$(_marker_glob_count)"
+bash "$_sandbox/tests/run.sh" >/dev/null 2>&1
+assert_eq "$(_marker_glob_count)" "$_markers_before"
+
+rm -rf "$_sandbox"
