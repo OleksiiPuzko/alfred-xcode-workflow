@@ -203,3 +203,92 @@ trash_path() {
   mkdir -p "$trash"
   mv "$path" "$dest"
 }
+
+# --- Counting ---------------------------------------------------------------
+#
+# Single-level listings only. Never `du`: a 63 GB DerivedData tree takes many
+# seconds to walk, and a script filter has to render instantly.
+
+count_dir_entries() {
+  local dir="$1" exclude="${2:-}" name count=0
+  if [ ! -d "$dir" ]; then
+    printf '0'
+    return 0
+  fi
+  for name in "$dir"/* "$dir"/.[!.]*; do
+    if [ ! -e "$name" ]; then continue; fi
+    if [ -n "$exclude" ] && [ "$(basename "$name")" = "$exclude" ]; then continue; fi
+    count=$((count + 1))
+  done
+  printf '%s' "$count"
+}
+
+count_archives() {
+  local dir="$1" f count=0
+  if [ ! -d "$dir" ]; then
+    printf '0'
+    return 0
+  fi
+  for f in "$dir"/*/*.xcarchive; do
+    if [ ! -e "$f" ]; then continue; fi
+    count=$((count + 1))
+  done
+  printf '%s' "$count"
+}
+
+target_subtitle() {
+  local id="$1" style path
+  style="$(target_field "$id" 6)" || return 1
+  path="$(target_path "$id")" || return 1
+  case "$style" in
+    projects)
+      printf '%s project folders' "$(count_dir_entries "$path" "ModuleCache.noindex")"
+      ;;
+    builds)
+      printf '%s device builds' "$(count_dir_entries "$path")"
+      ;;
+    archives)
+      printf '%s archives - moves to Trash' "$(count_archives "$path")"
+      ;;
+    none)
+      printf 'removes devices from deleted runtimes'
+      ;;
+    *)
+      printf '%s entries' "$(count_dir_entries "$path")"
+      ;;
+  esac
+}
+
+# --- Alfred JSON ------------------------------------------------------------
+
+JSON_ITEMS=""
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
+json_reset() {
+  JSON_ITEMS=""
+}
+
+json_add_item() {
+  local uid="$1" title="$2" subtitle="$3" arg="$4" valid="${5:-true}" item
+  item="$(printf '{"uid":"%s","title":"%s","subtitle":"%s","arg":"%s","valid":%s}' \
+    "$(json_escape "$uid")" \
+    "$(json_escape "$title")" \
+    "$(json_escape "$subtitle")" \
+    "$(json_escape "$arg")" \
+    "$valid")"
+  if [ -z "$JSON_ITEMS" ]; then
+    JSON_ITEMS="$item"
+  else
+    JSON_ITEMS="$JSON_ITEMS,$item"
+  fi
+}
+
+json_emit() {
+  printf '{"items":[%s]}\n' "$JSON_ITEMS"
+}
