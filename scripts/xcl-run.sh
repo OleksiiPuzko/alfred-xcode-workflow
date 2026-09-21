@@ -114,13 +114,21 @@ EOF
     fi
   fi
 
-  clean_one "$arg" >/dev/null
-
-  if [ "$(target_field "$arg" 5)" = "trash" ]; then
-    printf '%s%s moved to the Trash%s\n' "$prefix" "$(target_field "$arg" 2)" "$suffix"
-  else
-    printf '%sCleaned %s%s\n' "$prefix" "$(target_field "$arg" 2)" "$suffix"
+  # Same defect class as the `all` loop, on the more commonly used path: a
+  # bare `clean_one` call under `set -e` would abort with no summary line
+  # and no accounting when the target's path resolves outside home (e.g. a
+  # symlinked DerivedData). The `if` form keeps that failure reportable.
+  if clean_one "$arg" >/dev/null; then
+    if [ "$(target_field "$arg" 5)" = "trash" ]; then
+      printf '%s%s moved to the Trash%s\n' "$prefix" "$(target_field "$arg" 2)" "$suffix"
+    else
+      printf '%sCleaned %s%s\n' "$prefix" "$(target_field "$arg" 2)" "$suffix"
+    fi
+    return 0
   fi
+
+  printf '%sFailed to clean %s%s\n' "$prefix" "$(target_field "$arg" 2)" "$suffix"
+  return 1
 }
 
 main "$@"

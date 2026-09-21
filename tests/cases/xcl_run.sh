@@ -170,6 +170,30 @@ STUB
 
   rm -rf "$_elsewhere"
 
+  # The single-target path had the identical defect: a bare `clean_one`
+  # call under `set -e` would abort with no summary line and no exit code
+  # that meant anything when the one target it was asked to clean resolved
+  # outside home. Same symlink fixture, invoked as a single target instead
+  # of `all` this time - this is the more commonly used path (picking
+  # DerivedData off the list is the single most likely `xcl` action).
+  _h="$(_setup_fixture)"
+  _elsewhere="$(mktemp -d "${TMPDIR:-/tmp}/xcodeclean-elsewhere.XXXXXX")"
+  rm -rf "$_h/Library/Developer/Xcode/DerivedData"
+  ln -s "$_elsewhere" "$_h/Library/Developer/Xcode/DerivedData"
+  _out="$(_run "$_h" 0 derived-data)"
+  _rc=$?
+
+  it "a single failing target's stdout is exactly one line"
+  assert_eq "$(printf '%s\n' "$_out" | wc -l | tr -d ' ')" "1"
+
+  it "a single failing target's summary mentions the failure"
+  assert_contains "$_out" "Failed to clean"
+
+  it "a single failing target exits non-zero"
+  assert_eq "$_rc" "1"
+
+  rm -rf "$_elsewhere"
+
   _h="$(_setup_fixture)"
   it "DRY_RUN deletes nothing"
   _out="$(DRY_RUN=1 XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
