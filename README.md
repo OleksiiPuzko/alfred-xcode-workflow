@@ -84,7 +84,7 @@ from a terminal `xcodebuild` can still lose its compiler processes. Don't run
 ## Install
 
 Download `Xcode-Cleanup.alfredworkflow` from
-[Releases](https://github.com/start/alfred-xcode-workflow/releases) and
+[Releases](https://github.com/OleksiiPuzko/alfred-xcode-workflow/releases) and
 double-click it. Requires Alfred 5 with the Powerpack.
 
 ## Development
@@ -132,6 +132,10 @@ link would remove your relocation setup and leave the actual tree behind,
 untouched and no longer reachable at the path Xcode looks at. Clean the real
 directory yourself if you want the space back.
 
+## Author
+
+Created by [Oleksii Puzko](https://github.com/OleksiiPuzko).
+
 ## License
 
-MIT.
+MIT. See [LICENSE](LICENSE).
