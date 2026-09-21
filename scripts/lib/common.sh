@@ -292,3 +292,15 @@ json_add_item() {
 json_emit() {
   printf '{"items":[%s]}\n' "$JSON_ITEMS"
 }
+
+# --- Process state ----------------------------------------------------------
+
+# XCODE_CLEAN_FAKE_XCODE_RUNNING is a test seam: 1 forces "running",
+# 0 forces "not running", unset asks the real process table.
+xcode_is_running() {
+  if [ -n "${XCODE_CLEAN_FAKE_XCODE_RUNNING:-}" ]; then
+    [ "$XCODE_CLEAN_FAKE_XCODE_RUNNING" = "1" ]
+    return $?
+  fi
+  pgrep -x Xcode >/dev/null 2>&1
+}

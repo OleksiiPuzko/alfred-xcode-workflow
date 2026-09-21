@@ -1,0 +1,99 @@
+# The script filter's rendered list.
+
+_fixture="$(make_fixture_home)"
+mkdir -p "$_fixture/Library/Developer/Xcode/DerivedData/AppOne-aaa"
+mkdir -p "$_fixture/Library/Developer/Xcode/Archives/2026-09-01/App.xcarchive"
+mkdir -p "$_fixture/Library/Caches/org.swift.swiftpm"
+
+# Invoked as a subprocess with env-var prefixes throughout this file, so it
+# never sources common.sh into the runner's own shell - the `( ... )`-vs-
+# function-wrapper subshell hazard that the `local`-scoped wrapper below
+# guards against does not apply to these calls themselves. The wrapper is
+# still used, per this project's established case-file shape, so the
+# scratch variables below (`_quiet`, `_busy`, `_empty`) are `local` and
+# cannot leak into case files sourced after this one.
+_run_filter() {
+  XCODE_CLEAN_HOME="$_fixture" \
+  XCODE_CLEAN_FAKE_XCODE_RUNNING="$1" \
+  bash "$REPO_ROOT/scripts/xcl-filter.sh"
+}
+
+_xcl_filter_cases() {
+  local _quiet _busy
+
+  _quiet="$(_run_filter 0)"
+  printf '%s' "$_quiet" > "$_fixture/quiet.json"
+
+  it "filter output is valid JSON"
+  assert_ok python3 -m json.tool "$_fixture/quiet.json"
+
+  it "present targets appear"
+  assert_contains "$_quiet" '"uid":"derived-data"'
+
+  it "absent targets are omitted"
+  assert_not_contains "$_quiet" '"uid":"cocoapods"'
+
+  it "a clean-everything row is offered"
+  assert_contains "$_quiet" '"arg":"all"'
+
+  it "archives appears as its own row"
+  assert_contains "$_quiet" '"uid":"archives"'
+
+  it "archives carries the dSYM warning"
+  assert_contains "$_quiet" 'dSYMs'
+
+  it "archives is the last row"
+  assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][-1]["uid"])' "$_fixture/quiet.json")" "archives"
+
+  it "clean-everything is the first row"
+  assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][0]["arg"])' "$_fixture/quiet.json")" "all"
+
+  it "with Xcode quiet the titles are plain"
+  assert_contains "$_quiet" '"title":"📦 DerivedData"'
+
+  it "with Xcode quiet nothing offers to quit it"
+  assert_not_contains "$_quiet" "Quit Xcode"
+
+  _busy="$(_run_filter 1)"
+  printf '%s' "$_busy" > "$_fixture/busy.json"
+
+  it "filter output is still valid JSON with Xcode running"
+  assert_ok python3 -m json.tool "$_fixture/busy.json"
+
+  it "with Xcode running the DerivedData row offers to quit first"
+  assert_contains "$_busy" '"title":"📦 Quit Xcode & clean DerivedData"'
+
+  it "with Xcode running clean-everything offers to quit first"
+  assert_contains "$_busy" '"title":"🧹 Quit Xcode & clean everything"'
+
+  it "with Xcode running the subtitle says so"
+  assert_contains "$_busy" "Xcode is running"
+
+  it "the SPM row is unaffected by Xcode running"
+  assert_contains "$_busy" '"title":"📚 SPM cache"'
+}
+_xcl_filter_cases
+
+# The empty-home cases pin XCODE_CLEAN_SIMCTL_AVAILABLE=0 alongside
+# XCODE_CLEAN_HOME and XCODE_CLEAN_FAKE_XCODE_RUNNING. Without it,
+# `target_exists simulator-unavailable` asks the real `xcrun` on PATH
+# regardless of XCODE_CLEAN_HOME, so on any machine with Xcode installed
+# (including CI) the present-target count would never reach zero and the
+# "Nothing to clean" branch would never render - making this assertion
+# unreachable rather than merely untested.
+_xcl_filter_empty_home_case() {
+  local _empty
+
+  it "an empty home still emits valid JSON"
+  _empty="$(mktemp -d "${TMPDIR:-/tmp}/xcodeclean-empty.XXXXXX")"
+  XCODE_CLEAN_HOME="$_empty" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
+    XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
+    bash "$REPO_ROOT/scripts/xcl-filter.sh" > "$_empty/out.json"
+  assert_ok python3 -m json.tool "$_empty/out.json"
+
+  it "an empty home says there is nothing to clean"
+  assert_contains "$(cat "$_empty/out.json")" "Nothing to clean"
+
+  rm -rf "$_empty"
+}
+_xcl_filter_empty_home_case
