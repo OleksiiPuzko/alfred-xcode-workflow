@@ -34,15 +34,42 @@ _render_cases() {
   it "derived-data subtitle reads as project folders and skips ModuleCache"
   assert_eq "$(target_subtitle derived-data)" "3 project folders"
 
-  it "devicesupport subtitle reads as device builds"
+  it "a single device build is not reported as \"1 device builds\""
   mkdir -p "$(target_path ios-devicesupport)/18.0"
-  assert_eq "$(target_subtitle ios-devicesupport)" "1 device builds"
+  assert_eq "$(target_subtitle ios-devicesupport)" "1 device build"
+
+  it "devicesupport subtitle pluralises once there is more than one"
+  mkdir -p "$(target_path ios-devicesupport)/18.1"
+  assert_eq "$(target_subtitle ios-devicesupport)" "2 device builds"
+
+  it "a single entry is not reported as \"1 entries\""
+  mkdir -p "$(target_path spm-cache)/one"
+  assert_eq "$(target_subtitle spm-cache)" "1 entry"
+
+  it "entries pluralise once there is more than one"
+  mkdir -p "$(target_path spm-cache)/two"
+  assert_eq "$(target_subtitle spm-cache)" "2 entries"
+
+  it "an empty target reads as \"0 entries\", not \"0 entry\""
+  assert_eq "$(target_subtitle cocoapods)" "0 entries"
 
   it "archives subtitle warns about the Trash"
   assert_contains "$(target_subtitle archives)" "moves to Trash"
 
   it "archives subtitle includes the count"
   assert_contains "$(target_subtitle archives)" "2 archives"
+
+  # These two rewrite the fixture's DerivedData and Archives trees, so they
+  # come after every assertion above that counts them.
+  it "a single project folder is not reported as \"1 project folders\""
+  rm -rf "$_dd"
+  mkdir -p "$_dd/OnlyOne-aaa"
+  assert_eq "$(target_subtitle derived-data)" "1 project folder"
+
+  it "a single archive is not reported as \"1 archives\""
+  rm -rf "$_arch"
+  mkdir -p "$_arch/2026-09-01/App.xcarchive"
+  assert_eq "$(target_subtitle archives)" "1 archive - moves to Trash"
 
   it "the simctl target gets a static subtitle, no process spawn"
   assert_eq "$(target_subtitle simulator-unavailable)" "removes devices from deleted runtimes"

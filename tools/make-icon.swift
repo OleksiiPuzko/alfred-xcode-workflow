@@ -7,6 +7,13 @@
 // requested. Alfred only requires a square icon, not an exact pixel size,
 // so this is harmless - documented here so the size isn't mistaken for a
 // bug next time someone reads this file.
+//
+// The output is not deterministic across machines: the pixel dimensions
+// follow the rendering display's Retina backing scale, and the glyph follows
+// the system emoji font shipped with that macOS version. Re-running this on a
+// different Mac produces a visually identical icon with a completely
+// different byte stream - a large binary diff in git for no real change. Run
+// `make icon` only when the icon's design actually changes.
 import AppKit
 
 let outputPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "icon.png"

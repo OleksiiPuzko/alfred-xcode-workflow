@@ -53,6 +53,49 @@ _safe_rm_cases() {
   it "the symlink target outside home survives"
   assert_exists "$_outside"
 
+  # The in-home mirror of the case above, and the one the containment guard
+  # cannot catch: `~/Library/Developer/Xcode/DerivedData -> ~/Dev/DerivedData`
+  # resolves *inside* home, so validate_target_path accepts it - and `rm -rf`
+  # on the unresolved path then removed the link and nothing else. The
+  # relocated tree survived, invisible, while the caller said "Cleaned
+  # DerivedData".
+  it "safe_rm refuses a known target that is a symlink pointing inside home"
+  mkdir -p "$XCODE_CLEAN_HOME/Dev/DerivedData/BigProject-abc"
+  rm -rf "$_dd"
+  ln -s "$XCODE_CLEAN_HOME/Dev/DerivedData" "$_dd"
+  assert_fails safe_rm "$_dd"
+
+  it "the tree the in-home symlink points at survives"
+  assert_exists "$XCODE_CLEAN_HOME/Dev/DerivedData/BigProject-abc"
+
+  it "the in-home relocation symlink itself survives"
+  assert_exists "$_dd"
+
+  it "the refusal names the link"
+  _symlink_err="$(safe_rm "$_dd" 2>&1 1>/dev/null)"
+  assert_contains "$_symlink_err" "$_dd"
+
+  it "the refusal names the resolved target too"
+  assert_contains "$_symlink_err" "/Dev/DerivedData"
+
+  # A dangling symlink is `! -e`, so the old code fell through the `[ -e ]`
+  # early return and reported success without touching anything.
+  it "safe_rm refuses a dangling symlink at a known target path"
+  rm -f "$_dd"
+  ln -s "$XCODE_CLEAN_HOME/never-existed" "$_dd"
+  assert_fails safe_rm "$_dd"
+
+  it "trash_path refuses a symlinked target too"
+  rm -rf "$_arch"
+  mkdir -p "$XCODE_CLEAN_HOME/Dev/Archives/2026-01-01/App.xcarchive"
+  ln -s "$XCODE_CLEAN_HOME/Dev/Archives" "$_arch"
+  assert_fails trash_path "$_arch"
+
+  it "the archives the symlink pointed at are still there"
+  assert_exists "$XCODE_CLEAN_HOME/Dev/Archives/2026-01-01/App.xcarchive"
+
+  rm -f "$_dd" "$_arch"
+
   it "safe_rm succeeds on an absent path"
   assert_ok safe_rm "$XCODE_CLEAN_HOME/Library/Caches/org.swift.swiftpm"
 

@@ -72,8 +72,15 @@ _xcl_filter_cases() {
   it "with Xcode running clean-everything offers to quit first"
   assert_contains "$_busy" '"title":"🧹 Quit Xcode & clean everything"'
 
-  it "with Xcode running the subtitle says so"
-  assert_contains "$_busy" "Xcode is running"
+  # A bare "Quit Xcode" in the title is not enough: the row has to say what
+  # happens when Xcode will not go away, because the honest answer ("nothing
+  # gets cleaned") is the opposite of what a force-quit ladder would do and
+  # is what protects unsaved work.
+  it "with Xcode running the quit rows say what happens if Xcode refuses"
+  assert_contains "$_busy" "cleans nothing if it won't"
+
+  it "the DerivedData quit row carries that warning on its own subtitle"
+  assert_contains "$_busy" '"title":"📦 Quit Xcode & clean DerivedData","subtitle":"1 project folder - asks Xcode to quit, cleans nothing if it won'"'"'t"'
 
   it "the SPM row is unaffected by Xcode running"
   assert_contains "$_busy" '"title":"📚 SPM cache"'

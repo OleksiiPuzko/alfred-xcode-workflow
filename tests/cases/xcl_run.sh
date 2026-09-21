@@ -20,7 +20,7 @@
 # "available" never risks a real `simctl` call.
 
 _xcl_run_cases() {
-  local _h _out _rc _quit_dir _quit_stub _elsewhere
+  local _h _out _rc _quit_dir _quit_stub _refusing_stub _elsewhere
 
   _setup_fixture() {
     local h
@@ -46,20 +46,36 @@ if [ -d "$ORDER_CHECK_DIR" ]; then
 else
   printf 'quit-called-after-delete\n' >> "$QUIT_MARKER"
 fi
+printf 'args:%s\n' "$*" >> "$QUIT_MARKER"
 printf 'Quit Xcode\n'
 STUB
   chmod +x "$_quit_stub"
 
-  _run() {
-    local home="$1" running="$2" target="$3"
+  # Stands in for xq.sh --graceful-only when Xcode refuses to go away: a
+  # modal "save the changes?" sheet, or a denied Automation prompt.
+  _refusing_stub="$_quit_dir/quit-refuses.sh"
+  cat > "$_refusing_stub" <<'STUB'
+#!/bin/bash
+printf 'quit-refused\n' >> "$QUIT_MARKER"
+printf "Xcode wouldn't quit\n"
+exit 1
+STUB
+  chmod +x "$_refusing_stub"
+
+  _run_with_quit() {
+    local stub="$1" home="$2" running="$3" target="$4"
     XCODE_CLEAN_HOME="$home" \
     XCODE_CLEAN_FAKE_XCODE_RUNNING="$running" \
-    XCODE_CLEAN_QUIT_CMD="$_quit_stub" \
+    XCODE_CLEAN_QUIT_CMD="$stub" \
     XCODE_CLEAN_SIMCTL_CMD="true" \
     XCODE_CLEAN_SIMCTL_AVAILABLE=1 \
     QUIT_MARKER="$home/quit.log" \
     ORDER_CHECK_DIR="$home/Library/Developer/Xcode/DerivedData" \
     bash "$REPO_ROOT/scripts/xcl-run.sh" "$target"
+  }
+
+  _run() {
+    _run_with_quit "$_quit_stub" "$@"
   }
 
   _h="$(_setup_fixture)"
@@ -124,6 +140,56 @@ STUB
 
   it "the single-target summary says Xcode was quit"
   assert_contains "$_out" "(Xcode quit)"
+
+  it "the quit is asked for politely, with no escalation ladder"
+  assert_contains "$(cat "$_h/quit.log")" "args:--graceful-only"
+
+  # --- Xcode refuses to quit -------------------------------------------
+  #
+  # The primary happy path of this workflow is a first-run user typing
+  # `xcl`, seeing "Quit Xcode & clean everything" and pressing Enter. If
+  # Xcode is sitting on a modal "Do you want to save the changes?" sheet -
+  # which the AppleScript quit itself raises - or the Automation prompt was
+  # denied, the only correct outcome is to clean nothing: unsaved source is
+  # the one non-regenerable thing this tool can destroy, and DerivedData
+  # will still be there next time.
+  _h="$(_setup_fixture)"
+  _rc=0
+  _out="$(_run_with_quit "$_refusing_stub" "$_h" 1 all)" || _rc=$?
+
+  it "a refused quit cleans nothing at all in clean-everything"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/AppOne-aaa"
+
+  it "a refused quit leaves the other clean-everything targets alone too"
+  assert_exists "$_h/Library/Caches/org.swift.swiftpm/x"
+
+  it "a refused quit reports the refusal on stdout"
+  assert_contains "$_out" "Xcode wouldn't quit"
+
+  it "a refused quit says nothing was cleaned"
+  assert_contains "$_out" "nothing cleaned"
+
+  it "a refused quit's stdout is still exactly one line"
+  assert_eq "$(printf '%s\n' "$_out" | wc -l | tr -d ' ')" "1"
+
+  it "a refused quit exits non-zero"
+  assert_eq "$_rc" "1"
+
+  it "a refused quit never claims Xcode was quit"
+  assert_not_contains "$_out" "(Xcode quit)"
+
+  _h="$(_setup_fixture)"
+  _rc=0
+  _out="$(_run_with_quit "$_refusing_stub" "$_h" 1 derived-data)" || _rc=$?
+
+  it "a refused quit cleans nothing on the single-target DerivedData path"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/AppOne-aaa"
+
+  it "a refused quit on the single-target path reports the refusal"
+  assert_contains "$_out" "Xcode wouldn't quit"
+
+  it "a refused quit on the single-target path exits non-zero"
+  assert_eq "$_rc" "1"
 
   _h="$(_setup_fixture)"
   _out="$(_run "$_h" 1 spm-cache)"
@@ -194,6 +260,55 @@ STUB
 
   rm -rf "$_elsewhere"
 
+  # The in-home mirror of the two cases above. `DerivedData ->
+  # ~/Dev/DerivedData` is just as common a relocation as one onto another
+  # volume, and it is the dangerous one: the resolved target IS inside home,
+  # so the containment guard accepts it, and the `rm -rf` that followed used
+  # the unresolved path - deleting only the symlink. The relocated tree
+  # survived, invisible and never reclaimed, the relocation the user built
+  # was destroyed, and the summary said "Cleaned DerivedData".
+  _h="$(_setup_fixture)"
+  mkdir -p "$_h/Dev/DerivedData/BigProject-abc"
+  rm -rf "$_h/Library/Developer/Xcode/DerivedData"
+  ln -s "$_h/Dev/DerivedData" "$_h/Library/Developer/Xcode/DerivedData"
+  _rc=0
+  _out="$(_run "$_h" 0 derived-data)" || _rc=$?
+
+  it "a DerivedData relocated inside home is not silently emptied"
+  assert_exists "$_h/Dev/DerivedData/BigProject-abc"
+
+  it "the relocation symlink itself survives"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData"
+
+  it "a relocated DerivedData is reported as a failure, not as cleaned"
+  assert_contains "$_out" "Failed to clean"
+
+  it "a relocated DerivedData never reports success"
+  assert_not_contains "$_out" "Cleaned DerivedData"
+
+  it "a relocated DerivedData exits non-zero"
+  assert_eq "$_rc" "1"
+
+  # Same link, swept up by "Clean everything" rather than picked directly.
+  _h="$(_setup_fixture)"
+  mkdir -p "$_h/Dev/DerivedData/BigProject-abc"
+  rm -rf "$_h/Library/Developer/Xcode/DerivedData"
+  ln -s "$_h/Dev/DerivedData" "$_h/Library/Developer/Xcode/DerivedData"
+  _rc=0
+  _out="$(_run "$_h" 0 all)" || _rc=$?
+
+  it "clean-everything does not empty a DerivedData relocated inside home"
+  assert_exists "$_h/Dev/DerivedData/BigProject-abc"
+
+  it "clean-everything reports the relocated target as failed"
+  assert_contains "$_out" "failed"
+
+  it "clean-everything still cleans the other targets"
+  assert_missing "$_h/Library/Caches/org.swift.swiftpm"
+
+  it "clean-everything with a relocated target exits non-zero"
+  assert_eq "$_rc" "1"
+
   _h="$(_setup_fixture)"
   it "DRY_RUN deletes nothing"
   _out="$(DRY_RUN=1 XCODE_CLEAN_HOME="$_h" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 \
@@ -241,6 +356,6 @@ STUB
   # file defines them, but tests/run.sh sources every case file into one
   # shell, so a bare function definition here would otherwise leak into
   # every case file sourced afterwards (Task 6's finding). Unset them.
-  unset -f _setup_fixture _run
+  unset -f _setup_fixture _run _run_with_quit
 }
 _xcl_run_cases
