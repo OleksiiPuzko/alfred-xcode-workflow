@@ -12,6 +12,15 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      # Alfred shows info.plist's version; a release whose tag says
+      # otherwise ships a bundle that misreports itself.
+      - name: Check the version matches the tag
+        run: |
+          version="v$(plutil -extract version raw info.plist)"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "info.plist says $version, the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
       - name: Run tests
         run: make test
       # Parity with ci.yml: without the brew install, `make lint` skips

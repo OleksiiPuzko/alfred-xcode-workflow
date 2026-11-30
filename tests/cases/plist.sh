@@ -22,6 +22,11 @@ _plist_cases() {
   it "info.plist is a valid property list"
   assert_ok plutil -lint "$REPO_ROOT/info.plist"
 
+  # Alfred shows this version; it must be the one the release tag names
+  # (release.yml checks v<version> against the tag).
+  it "the plist version is 0.2.0"
+  assert_eq "$(plutil -extract version raw "$REPO_ROOT/info.plist")" "0.2.0"
+
   it "the xcl keyword is defined"
   assert_contains "$(cat "$REPO_ROOT/info.plist")" "<string>xcl</string>"
 
