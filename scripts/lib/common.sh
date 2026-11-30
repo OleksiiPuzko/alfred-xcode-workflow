@@ -430,3 +430,7 @@ xcode_is_running() {
   fi
   pgrep -x Xcode >/dev/null 2>&1
 }
+
+# Selectors and the gate for rows that clean some children of a target.
+# shellcheck source=scripts/lib/children.sh
+. "${BASH_SOURCE[0]%/*}/children.sh"
