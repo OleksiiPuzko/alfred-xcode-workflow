@@ -27,8 +27,14 @@ _targets_cases() {
   local XCODE_CLEAN_HOME="$_fixture"
   . "$REPO_ROOT/scripts/lib/common.sh"
 
-  it "target_ids lists thirteen targets"
-  assert_eq "$(target_ids | wc -l | tr -d ' ')" "13"
+  it "target_ids lists seventeen targets"
+  assert_eq "$(target_ids | wc -l | tr -d ' ')" "17"
+
+  it "xcodebuildmcp is included in clean-everything"
+  assert_eq "$(target_field xcodebuildmcp 4)" "yes"
+
+  it "the rows that clean part of a target stay out of clean-everything"
+  assert_eq "$(target_field dd-orphans 4)$(target_field dd-caches 4)$(target_field devicesupport-old 4)" "nonono"
 
   it "derived-data is the first target"
   assert_eq "$(target_ids | head -1)" "derived-data"

@@ -10,14 +10,24 @@ inside it. Pick one row, or "Clean everything".
 | Target | What you lose |
 |---|---|
 | DerivedData | Build products and the index. Next build is a full one. |
+| DerivedData orphans | Nothing in use: folders whose project no longer exists, and folders without an `info.plist` older than a day (leftovers of temporary copies). Live projects keep their builds. |
+| Compilation caches | `CompilationCache.noindex` and `ModuleCache.noindex`, shared by every project and never trimmed by Xcode. The next build of each project is slower. Quits Xcode first, like DerivedData. |
 | Previews cache | SwiftUI preview state. Rebuilds on demand. |
 | Xcode app caches | Xcode's own scratch data. Regenerates. |
 | iOS / watchOS / tvOS DeviceSupport | Symbol dumps per OS build. Regenerates on next device connect — that first connect is slow. |
+| Old DeviceSupport builds | Every build except the newest per device (`iPhone17,1 27.0` goes when `iPhone17,1 27.2.1` is there). |
 | SPM caches | Downloaded packages. Next resolve re-downloads them. |
 | CocoaPods / Carthage caches | Same — re-downloaded on next install. |
 | Simulator caches | Simulator scratch data. |
 | Unavailable simulators | Devices whose runtime is no longer installed. |
+| XcodeBuildMCP | The build folders and logs the XcodeBuildMCP agent server keeps apart from Xcode's. Regenerates. |
 | **Archives** | **dSYMs for shipped builds. Crash reports from released apps can no longer be symbolicated, and nothing regenerates these.** |
+
+The orphans, compilation caches and old DeviceSupport rows clean part of a
+target that "Clean everything" already removes whole, so they are not in it;
+they show only when there is something to clean. A target that is a link to
+another target (SwiftPM's own `~/.swiftpm/cache` → `~/Library/Caches/org.swift.swiftpm`)
+is listed once.
 
 Archives are never included in "Clean everything", and are moved to the Trash
 rather than deleted. Everything else is removed outright — reclaiming the space

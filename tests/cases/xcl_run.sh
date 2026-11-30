@@ -350,6 +350,82 @@ STUB
     XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
     bash "$REPO_ROOT/scripts/xcl-run.sh"
 
+  _selective_fixture() {
+    local h dd
+    h="$(_setup_fixture)"
+    dd="$h/Library/Developer/Xcode/DerivedData"
+    mkdir -p "$h/Repo/A.xcworkspace" "$dd/Live-aaa" "$dd/Gone-bbb"
+    printf '<key>WorkspacePath</key>\n<string>%s</string>\n' "$h/Repo/A.xcworkspace" > "$dd/Live-aaa/info.plist"
+    printf '<key>WorkspacePath</key>\n<string>%s</string>\n' "$h/Gone/A.xcworkspace" > "$dd/Gone-bbb/info.plist"
+    mkdir -p "$dd/CompilationCache.noindex" "$dd/ModuleCache.noindex"
+    mkdir -p "$h/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.0 (24A437)" \
+             "$h/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.2.1 (24B156)"
+    printf '%s' "$h"
+  }
+
+  it "dd-orphans deletes the gone project"
+  _h="$(_selective_fixture)"
+  _out="$(_run "$_h" 0 dd-orphans)"
+  assert_missing "$_h/Library/Developer/Xcode/DerivedData/Gone-bbb"
+
+  it "dd-orphans keeps the live project"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/Live-aaa"
+
+  it "dd-orphans keeps the shared caches"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/CompilationCache.noindex"
+
+  it "dd-orphans reports what it cleaned"
+  assert_eq "$_out" "Cleaned DerivedData orphans"
+
+  it "dd-orphans never asks Xcode to quit"
+  assert_missing "$_h/quit.log"
+
+  it "dd-caches with Xcode running quits it before deleting"
+  _h="$(_selective_fixture)"
+  _run "$_h" 1 dd-caches >/dev/null
+  assert_contains "$(cat "$_h/quit.log" 2>/dev/null)" "quit-called-before-delete"
+
+  it "dd-caches deletes both caches and keeps the projects"
+  assert_missing "$_h/Library/Developer/Xcode/DerivedData/CompilationCache.noindex"
+  assert_missing "$_h/Library/Developer/Xcode/DerivedData/ModuleCache.noindex"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/Live-aaa"
+
+  it "dd-caches cleans nothing when Xcode won't quit"
+  _h="$(_selective_fixture)"
+  _out="$(_run_with_quit "$_refusing_stub" "$_h" 1 dd-caches)"
+  _rc=$?
+  assert_eq "$_rc" "1"
+  assert_eq "$_out" "Xcode wouldn't quit - nothing cleaned"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/CompilationCache.noindex"
+
+  it "devicesupport-old keeps the newest build"
+  _h="$(_selective_fixture)"
+  _run "$_h" 0 devicesupport-old >/dev/null
+  assert_missing "$_h/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.0 (24A437)"
+  assert_exists "$_h/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.2.1 (24B156)"
+
+  it "a refused child fails the row but its siblings still go"
+  _h="$(_selective_fixture)"
+  mkdir -p "$_h/keepme"
+  printf '<key>WorkspacePath</key>\n<string>/gone</string>\n' > "$_h/keepme/info.plist"
+  ln -s "$_h/keepme" "$_h/Library/Developer/Xcode/DerivedData/Link-eee"
+  _out="$(_run "$_h" 0 dd-orphans 2>/dev/null)"
+  _rc=$?
+  assert_eq "$_rc" "1"
+  assert_eq "$_out" "Failed to clean DerivedData orphans"
+  assert_missing "$_h/Library/Developer/Xcode/DerivedData/Gone-bbb"
+  assert_exists "$_h/keepme"
+
+  it "DRY_RUN deletes nothing for any selective row"
+  _h="$(_selective_fixture)"
+  DRY_RUN=1 _run "$_h" 1 dd-orphans >/dev/null 2>&1
+  DRY_RUN=1 _run "$_h" 1 dd-caches >/dev/null 2>&1
+  DRY_RUN=1 _run "$_h" 1 devicesupport-old >/dev/null 2>&1
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/Gone-bbb"
+  assert_exists "$_h/Library/Developer/Xcode/DerivedData/CompilationCache.noindex"
+  assert_exists "$_h/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.0 (24A437)"
+  assert_missing "$_h/quit.log"
+
   it "clean everything does not fail on SwiftPM's own .swiftpm/cache link"
   _h="$(_setup_fixture)"
   mkdir -p "$_h/.swiftpm"
@@ -367,6 +443,6 @@ STUB
   # file defines them, but tests/run.sh sources every case file into one
   # shell, so a bare function definition here would otherwise leak into
   # every case file sourced afterwards (Task 6's finding). Unset them.
-  unset -f _setup_fixture _run _run_with_quit
+  unset -f _setup_fixture _selective_fixture _run _run_with_quit
 }
 _xcl_run_cases

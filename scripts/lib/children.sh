@@ -52,26 +52,28 @@ _dd_is_shared() {
 #     just started may not have written its plist yet).
 # A plist that names nothing readable is kept: not knowing is not "gone".
 dd_orphans() {
-  local root="$1" old name base ws
+  local root="$1" name ws
   [ -d "$root" ] || return 0
-  # One find for the age of every folder, instead of a stat per folder.
-  old="$(find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +0 2>/dev/null)"
-  old=$'\n'"$old"$'\n'
+  # Projects: the few folders with a plist, read in bash.
   for name in "$root"/*; do
-    [ -d "$name" ] || continue
-    base="${name##*/}"
-    if _dd_is_shared "$base"; then continue; fi
-    if [ -f "$name/info.plist" ]; then
-      ws="$(dd_workspace_path "$name/info.plist")"
-      if [ -n "$ws" ] && [ ! -e "$ws" ]; then
-        printf '%s\n' "$name"
-      fi
-    else
-      case "$old" in
-        *$'\n'"$name"$'\n'*) printf '%s\n' "$name" ;;
-      esac
+    if _dd_is_shared "${name##*/}"; then continue; fi
+    [ -f "$name/info.plist" ] || continue
+    ws="$(dd_workspace_path "$name/info.plist")"
+    if [ -n "$ws" ] && [ ! -e "$ws" ]; then
+      printf '%s\n' "$name"
     fi
   done
+  # Leftovers: one find gives the age of every folder (a stat per folder
+  # would fork thousands of times); each old one without a plist is out.
+  # Walked line by line - matching every folder against the whole list
+  # was quadratic and took 40 s over a real 3951-folder DerivedData.
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if _dd_is_shared "${name##*/}"; then continue; fi
+    if [ ! -e "$name/info.plist" ]; then printf '%s\n' "$name"; fi
+  done <<EOF
+$(find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +0 2>/dev/null)
+EOF
 }
 
 # Prints the shared caches that only grow and Xcode never trims.

@@ -13,23 +13,30 @@
 
 # id|label|relpath|in_all|method|count_style|emoji
 #
-# relpath "-" means the target has no filesystem path (handled by simctl).
+# relpath "-" means the target has no single filesystem path: simctl, or a
+# `children` row, which deletes the children target_children selects inside
+# other targets (DerivedData, DeviceSupport) and keeps the rest. Those rows
+# are subsets of rows already in `all`, so they stay out of it.
 # Archives is the one target that is not regenerable - it holds the dSYMs for
 # shipped builds - so it is out of `all` and goes to the Trash.
 target_table() {
   cat <<'TARGET_TABLE'
 derived-data|DerivedData|Library/Developer/Xcode/DerivedData|yes|rm|projects|📦
+dd-orphans|DerivedData orphans|-|no|children|folders|🧟
+dd-caches|Compilation caches|-|no|children|folders|🗜
 previews|Previews cache|Library/Developer/Xcode/UserData/Previews|yes|rm|entries|🖼
 xcode-caches|Xcode app caches|Library/Caches/com.apple.dt.Xcode|yes|rm|entries|🧰
 ios-devicesupport|iOS DeviceSupport|Library/Developer/Xcode/iOS DeviceSupport|yes|rm|builds|📱
 watchos-devicesupport|watchOS DeviceSupport|Library/Developer/Xcode/watchOS DeviceSupport|yes|rm|builds|⌚
 tvos-devicesupport|tvOS DeviceSupport|Library/Developer/Xcode/tvOS DeviceSupport|yes|rm|builds|📺
+devicesupport-old|Old DeviceSupport builds|-|no|children|old-builds|📱
 spm-cache|SPM cache|Library/Caches/org.swift.swiftpm|yes|rm|entries|📚
 spm-home-cache|SPM local cache|.swiftpm/cache|yes|rm|entries|📚
 cocoapods|CocoaPods cache|Library/Caches/CocoaPods|yes|rm|entries|🍫
 carthage|Carthage cache|Library/Caches/org.carthage.CarthageKit|yes|rm|entries|🚋
 simulator-caches|Simulator caches|Library/Developer/CoreSimulator/Caches|yes|rm|entries|🎛
 simulator-unavailable|Unavailable simulators|-|yes|simctl|none|🗑
+xcodebuildmcp|XcodeBuildMCP|Library/Developer/XcodeBuildMCP|yes|rm|entries|🤖
 archives|Archives|Library/Developer/Xcode/Archives|no|trash|archives|🗄
 TARGET_TABLE
 }
@@ -108,6 +115,10 @@ target_exists() {
       return $?
     fi
     command -v xcrun >/dev/null 2>&1
+    return $?
+  fi
+  if [ "$(target_field "$id" 5)" = "children" ]; then
+    [ -n "$(target_children "$id")" ]
     return $?
   fi
   path="$(target_path "$id")" || return 1
@@ -379,6 +390,12 @@ target_subtitle() {
     none)
       printf 'removes devices from deleted runtimes'
       ;;
+    folders)
+      plural "$(count_children "$id")" "folder" "folders"
+      ;;
+    old-builds)
+      plural "$(count_children "$id")" "old build" "old builds"
+      ;;
     *)
       plural "$(count_dir_entries "$path")" "entry" "entries"
       ;;
@@ -429,6 +446,51 @@ xcode_is_running() {
     return $?
   fi
   pgrep -x Xcode >/dev/null 2>&1
+}
+
+# Prints "<root><TAB><child>" for every child a `children` row deletes.
+target_children() {
+  local id="$1" root ds
+  case "$id" in
+    dd-orphans)
+      root="$(target_path derived-data)"
+      _prefix_root "$root" "$(dd_orphans "$root")"
+      ;;
+    dd-caches)
+      root="$(target_path derived-data)"
+      _prefix_root "$root" "$(dd_shared_caches "$root")"
+      ;;
+    devicesupport-old)
+      for ds in ios-devicesupport watchos-devicesupport tvos-devicesupport; do
+        root="$(target_path "$ds")"
+        _prefix_root "$root" "$(devicesupport_old "$root")"
+      done
+      ;;
+    *)
+      printf 'not a children target: %s\n' "$id" >&2
+      return 1
+      ;;
+  esac
+}
+
+# Prints "$1<TAB><line>" for each non-empty line of $2.
+_prefix_root() {
+  local root="$1" child
+  while IFS= read -r child; do
+    if [ -n "$child" ]; then printf '%s\t%s\n' "$root" "$child"; fi
+  done <<EOF
+$2
+EOF
+}
+
+count_children() {
+  local n=0 line
+  while IFS= read -r line; do
+    if [ -n "$line" ]; then n=$((n + 1)); fi
+  done <<EOF
+$(target_children "$1")
+EOF
+  printf '%s' "$n"
 }
 
 # Selectors and the gate for rows that clean some children of a target.

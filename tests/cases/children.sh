@@ -71,6 +71,16 @@ PLIST
   it "orphans of an absent DerivedData is empty"
   assert_eq "$(dd_orphans "$_h/nope")" ""
 
+  # A real DerivedData held 3951 folders, and the first dd_orphans took
+  # 40 s over it: membership was a glob match against the whole age list,
+  # once per folder. The script filter renders on every keystroke.
+  it "dd_orphans over 3000 folders finishes in under 3 seconds"
+  mkdir -p "$_h/big/DerivedData"
+  (cd "$_h/big/DerivedData" && mkdir Stub-{0..2999}-aaaaaaaaaaaaaaaaaaaaaaaaaaaa && touch -t 202601010000 Stub-*)
+  SECONDS=0
+  _out="$(dd_orphans "$_h/big/DerivedData" | wc -l | tr -d ' ')"
+  assert_eq "$_out:$((SECONDS < 3))" "3000:1"
+
   it "shared caches: the two compilation caches"
   assert_eq "$(dd_shared_caches "$_dd" | _names)" "CompilationCache.noindex|ModuleCache.noindex|"
 
