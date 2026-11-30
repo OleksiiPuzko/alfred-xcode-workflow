@@ -68,6 +68,18 @@ clean_one() {
       path="$(target_path "$id")"
       safe_rm "$path"
       ;;
+    children)
+      # One refused child (a symlink, say) fails the row but must not stop
+      # the others: the point of the row is the space the rest gives back.
+      local root child refused=0
+      while IFS=$'\t' read -r root child; do
+        if [ -z "$child" ]; then continue; fi
+        if ! safe_rm_child "$root" "$child"; then refused=1; fi
+      done <<EOF
+$(target_children "$id")
+EOF
+      [ "$refused" -eq 0 ]
+      ;;
     *)
       printf 'unknown method for target %s\n' "$id" >&2
       return 1
@@ -120,7 +132,9 @@ EOF
 
   target_field "$arg" 1 >/dev/null || return 1
 
-  if [ "$arg" = "derived-data" ]; then
+  # Both delete what a running Xcode has open: its project index, or the
+  # caches its compiler is writing.
+  if [ "$arg" = "derived-data" ] || [ "$arg" = "dd-caches" ]; then
     if ! quit_xcode_if_needed; then
       printf "%sXcode wouldn't quit - nothing cleaned\n" "$prefix"
       return 1

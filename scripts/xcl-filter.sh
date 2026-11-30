@@ -78,11 +78,19 @@ EOF
     # `if ... then continue; fi`, not `[ ... ] && continue`: the && form
     # returns 1 when false, which `set -e` would treat as a fatal error.
     if [ "$id" = "archives" ]; then continue; fi
-    target_exists "$id" || continue
+    if [ "$(target_field "$id" 5)" = "children" ]; then
+      # Selecting the children is the expensive part (a DerivedData walk):
+      # do it once, for the count, and let a zero count hide the row,
+      # instead of once in target_exists and again for the subtitle.
+      subtitle="$(target_subtitle "$id")"
+      case "$subtitle" in 0\ *) continue ;; esac
+    else
+      target_exists "$id" || continue
+      subtitle="$(target_subtitle "$id")"
+    fi
     label="$(target_field "$id" 2)"
     emoji="$(target_field "$id" 7)"
-    subtitle="$(target_subtitle "$id")"
-    if [ "$running" -eq 1 ] && [ "$id" = "derived-data" ]; then
+    if [ "$running" -eq 1 ] && { [ "$id" = "derived-data" ] || [ "$id" = "dd-caches" ]; }; then
       title="$emoji Quit Xcode & clean $label"
       subtitle="$subtitle - asks Xcode to quit, cleans nothing if it won't"
     else

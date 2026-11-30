@@ -27,8 +27,14 @@ _targets_cases() {
   local XCODE_CLEAN_HOME="$_fixture"
   . "$REPO_ROOT/scripts/lib/common.sh"
 
-  it "target_ids lists thirteen targets"
-  assert_eq "$(target_ids | wc -l | tr -d ' ')" "13"
+  it "target_ids lists seventeen targets"
+  assert_eq "$(target_ids | wc -l | tr -d ' ')" "17"
+
+  it "xcodebuildmcp is included in clean-everything"
+  assert_eq "$(target_field xcodebuildmcp 4)" "yes"
+
+  it "the rows that clean part of a target stay out of clean-everything"
+  assert_eq "$(target_field dd-orphans 4)$(target_field dd-caches 4)$(target_field devicesupport-old 4)" "nonono"
 
   it "derived-data is the first target"
   assert_eq "$(target_ids | head -1)" "derived-data"
@@ -81,6 +87,26 @@ _targets_cases() {
 
   it "target_exists reports simulator-unavailable absent when the seam forces it"
   XCODE_CLEAN_SIMCTL_AVAILABLE=0 assert_fails target_exists simulator-unavailable
+
+  # On a stock Mac ~/.swiftpm/cache is SwiftPM's own link to
+  # ~/Library/Caches/org.swift.swiftpm: the same folder as spm-cache, not a
+  # second target, and not a relocation to refuse.
+  it "spm-home-cache linked to the SwiftPM cache is not a target"
+  mkdir -p "$XCODE_CLEAN_HOME/Library/Caches/org.swift.swiftpm" "$XCODE_CLEAN_HOME/.swiftpm"
+  ln -s "$XCODE_CLEAN_HOME/Library/Caches/org.swift.swiftpm" "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  assert_fails target_exists spm-home-cache
+
+  it "a real .swiftpm/cache is still a target"
+  rm "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  mkdir -p "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  assert_ok target_exists spm-home-cache
+
+  it "a target linked somewhere that is not a target still counts as present"
+  rm -rf "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  mkdir -p "$XCODE_CLEAN_HOME/elsewhere"
+  ln -s "$XCODE_CLEAN_HOME/elsewhere" "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  assert_ok target_exists spm-home-cache
+  rm "$XCODE_CLEAN_HOME/.swiftpm/cache"
 }
 _targets_cases
 

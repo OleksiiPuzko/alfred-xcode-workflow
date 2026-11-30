@@ -2,6 +2,7 @@
 
 _fixture="$(make_fixture_home)"
 mkdir -p "$_fixture/Library/Developer/Xcode/DerivedData/AppOne-aaa"
+: > "$_fixture/Library/Developer/Xcode/DerivedData/AppOne-aaa/info.plist"
 mkdir -p "$_fixture/Library/Developer/Xcode/Archives/2026-09-01/App.xcarchive"
 mkdir -p "$_fixture/Library/Caches/org.swift.swiftpm"
 
@@ -138,3 +139,57 @@ _xcl_filter_archives_only_case() {
   rm -rf "$_archives_only"
 }
 _xcl_filter_archives_only_case
+
+# The selective rows: shown only when they have something to clean, and
+# counted by what they would delete.
+_xcl_filter_selective_case() {
+  local _s _out _dd
+  _s="$(make_fixture_home)"
+  _dd="$_s/Library/Developer/Xcode/DerivedData"
+  mkdir -p "$_s/Repo/A.xcworkspace" "$_dd/Live-aaa" "$_dd/Gone-bbb"
+  printf '<key>WorkspacePath</key>\n<string>%s</string>\n' "$_s/Repo/A.xcworkspace" > "$_dd/Live-aaa/info.plist"
+
+  it "with only a live project there is no orphans row"
+  _out="$(XCODE_CLEAN_HOME="$_s" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
+    bash "$REPO_ROOT/scripts/xcl-filter.sh")"
+  assert_not_contains "$_out" '"uid":"dd-orphans"'
+
+  it "without caches there is no compilation caches row"
+  assert_not_contains "$_out" '"uid":"dd-caches"'
+
+  it "without old builds there is no old DeviceSupport row"
+  assert_not_contains "$_out" '"uid":"devicesupport-old"'
+
+  printf '<key>WorkspacePath</key>\n<string>%s</string>\n' "$_s/Gone/A.xcworkspace" > "$_dd/Gone-bbb/info.plist"
+  mkdir -p "$_dd/CompilationCache.noindex" "$_dd/ModuleCache.noindex"
+  mkdir -p "$_s/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.0 (24A437)" \
+           "$_s/Library/Developer/Xcode/iOS DeviceSupport/iPhone17,1 27.2.1 (24B156)"
+  mkdir -p "$_s/Library/Developer/XcodeBuildMCP/logs"
+  _out="$(XCODE_CLEAN_HOME="$_s" XCODE_CLEAN_FAKE_XCODE_RUNNING=0 XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
+    bash "$REPO_ROOT/scripts/xcl-filter.sh")"
+  printf '%s' "$_out" > "$_s/out.json"
+
+  it "the selective list is valid JSON"
+  assert_ok python3 -m json.tool "$_s/out.json"
+
+  it "the orphans row counts the gone project"
+  assert_contains "$_out" '"title":"🧟 DerivedData orphans","subtitle":"1 folder"'
+
+  it "the compilation caches row counts both caches"
+  assert_contains "$_out" '"title":"🗜 Compilation caches","subtitle":"2 folders"'
+
+  it "the old DeviceSupport row counts the replaced build"
+  assert_contains "$_out" '"title":"📱 Old DeviceSupport builds","subtitle":"1 old build"'
+
+  it "the XcodeBuildMCP row is shown"
+  assert_contains "$_out" '"uid":"xcodebuildmcp"'
+
+  it "with Xcode running the compilation caches row offers to quit it"
+  _out="$(XCODE_CLEAN_HOME="$_s" XCODE_CLEAN_FAKE_XCODE_RUNNING=1 XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
+    bash "$REPO_ROOT/scripts/xcl-filter.sh")"
+  assert_contains "$_out" '"title":"🗜 Quit Xcode & clean Compilation caches"'
+
+  it "with Xcode running the orphans row does not quit it"
+  assert_contains "$_out" '"title":"🧟 DerivedData orphans"'
+}
+_xcl_filter_selective_case
