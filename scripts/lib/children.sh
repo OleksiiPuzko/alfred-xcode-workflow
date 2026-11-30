@@ -56,10 +56,11 @@ dd_orphans() {
   [ -d "$root" ] || return 0
   # Projects: the few folders with a plist, read in bash.
   for name in "$root"/*; do
+    if _unsafe_name "$name"; then continue; fi
     if _dd_is_shared "${name##*/}"; then continue; fi
     [ -f "$name/info.plist" ] || continue
     ws="$(dd_workspace_path "$name/info.plist")"
-    if [ -n "$ws" ] && [ ! -e "$ws" ]; then
+    if [ -n "$ws" ] && _path_is_gone "$ws"; then
       printf '%s\n' "$name"
     fi
   done
@@ -67,13 +68,52 @@ dd_orphans() {
   # would fork thousands of times); each old one without a plist is out.
   # Walked line by line - matching every folder against the whole list
   # was quadratic and took 40 s over a real 3951-folder DerivedData.
+  # Names with a newline or tab are left out of find's output: one such
+  # name would read back as two paths, and one of them can be a live
+  # project.
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     if _dd_is_shared "${name##*/}"; then continue; fi
+    # Only Xcode's own "<Name>-<28 letters>" folders: anything else without
+    # a plist may be a cache a newer Xcode shares between projects.
+    if ! _dd_is_xcode_named "${name##*/}"; then continue; fi
     if [ ! -e "$name/info.plist" ]; then printf '%s\n' "$name"; fi
   done <<EOF
-$(find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +0 2>/dev/null)
+$(find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +0 ! -name "*"$'\n'"*" ! -name "*"$'\t'"*" 2>/dev/null)
 EOF
+}
+
+# Xcode names a project's folder "<Name>-<28 lowercase letters>".
+_dd_is_xcode_named() {
+  [[ "$1" =~ -[a-z]{28}$ ]]
+}
+
+# A name that would not survive the line-and-tab protocol between the
+# selectors and the deleter.
+_unsafe_name() {
+  case "$1" in
+    *$'\n'*|*$'\t'*) return 0 ;;
+  esac
+  return 1
+}
+
+# True only when $1 is known to be missing: its deepest existing ancestor
+# can be listed and is not the root of a volume that may be unplugged.
+# A workspace on an unmounted drive, or under a folder this process may not
+# read (macOS privacy: Documents, Desktop), is "unknown", and unknown is
+# kept - its project may well be alive.
+_path_is_gone() {
+  local p="$1"
+  [ -e "$p" ] && return 1
+  p="${p%/*}"
+  while [ -n "$p" ] && [ ! -e "$p" ]; do
+    p="${p%/*}"
+  done
+  case "$p" in
+    ""|/|/Volumes) return 1 ;;
+  esac
+  [ -x "$p" ] || return 1
+  ls "$p" >/dev/null 2>&1
 }
 
 # Prints the shared caches that only grow and Xcode never trims.
@@ -123,6 +163,7 @@ devicesupport_old() {
   [ -d "$root" ] || return 0
   for name in "$root"/*; do
     [ -d "$name" ] || continue
+    if _unsafe_name "$name"; then continue; fi
     base="${name##*/}"
     key="$(_ds_key "$base")"
     [ -n "$key" ] || continue
@@ -162,6 +203,10 @@ safe_rm_child() {
   refuse_symlink "$root" || return 1
   if [ ! -d "$root" ]; then
     printf 'refusing to delete inside a missing target: %s\n' "$root" >&2
+    return 1
+  fi
+  if _unsafe_name "$child"; then
+    printf 'refusing to delete a path with a newline or tab in it\n' >&2
     return 1
   fi
   base="${child##*/}"

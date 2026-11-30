@@ -407,7 +407,7 @@ STUB
   it "a refused child fails the row but its siblings still go"
   _h="$(_selective_fixture)"
   mkdir -p "$_h/keepme"
-  printf '<key>WorkspacePath</key>\n<string>/gone</string>\n' > "$_h/keepme/info.plist"
+  printf '<key>WorkspacePath</key>\n<string>%s</string>\n' "$_h/Gone/A.xcworkspace" > "$_h/keepme/info.plist"
   ln -s "$_h/keepme" "$_h/Library/Developer/Xcode/DerivedData/Link-eee"
   _out="$(_run "$_h" 0 dd-orphans 2>/dev/null)"
   _rc=$?

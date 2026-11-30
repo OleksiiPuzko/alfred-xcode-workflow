@@ -31,9 +31,9 @@ PLIST
   mkdir -p "$_h/My Repo/A.xcworkspace"
   _plist "$_dd/Live-aaa" "$_h/My Repo/A.xcworkspace"
   _plist "$_dd/Gone-bbb" "$_h/Deleted Clone/A.xcworkspace"
-  mkdir -p "$_dd/Stub-ccc/Logs" "$_dd/Fresh-ddd/Logs" "$_dd/Unreadable-fff"
+  mkdir -p "$_dd/Stub-cccccccccccccccccccccccccccc/Logs" "$_dd/Fresh-dddddddddddddddddddddddddddd/Logs" "$_dd/Unreadable-fff"
   : > "$_dd/Unreadable-fff/info.plist"
-  touch -t 202601010000 "$_dd/Stub-ccc"
+  touch -t 202601010000 "$_dd/Stub-cccccccccccccccccccccccccccc"
   mkdir -p "$_dd/CompilationCache.noindex" "$_dd/ModuleCache.noindex" \
            "$_dd/SymbolCache.noindex" "$_dd/SDKExplicitPrecompiledModules"
   touch -t 202601010000 "$_dd/SymbolCache.noindex" "$_dd/SDKExplicitPrecompiledModules"
@@ -41,13 +41,13 @@ PLIST
   _names() { sed 's#.*/##' | sort | tr '\n' '|'; }
 
   it "orphans: the gone project and the old stub"
-  assert_eq "$(dd_orphans "$_dd" | _names)" "Gone-bbb|Stub-ccc|"
+  assert_eq "$(dd_orphans "$_dd" | _names)" "Gone-bbb|Stub-cccccccccccccccccccccccccccc|"
 
   it "a live project with a spaced path is kept"
   assert_not_contains "$(dd_orphans "$_dd")" "Live-aaa"
 
   it "a fresh plist-less folder is kept"
-  assert_not_contains "$(dd_orphans "$_dd")" "Fresh-ddd"
+  assert_not_contains "$(dd_orphans "$_dd")" "Fresh-dddddddddddddddddddddddddddd"
 
   it "a plist without a readable WorkspacePath is kept"
   assert_not_contains "$(dd_orphans "$_dd")" "Unreadable-fff"
@@ -70,6 +70,48 @@ PLIST
 
   it "orphans of an absent DerivedData is empty"
   assert_eq "$(dd_orphans "$_h/nope")" ""
+
+  # Final review I1: a workspace that cannot be checked is not gone.
+  _p="$_h/dd2"
+  _plist "$_p/OnDrive-aaa" "/Volumes/NoSuchDrive-xcodeclean/App/A.xcworkspace"
+  mkdir -p "$_h/locked/inner"
+  _plist "$_p/Locked-aaa" "$_h/locked/inner/A.xcworkspace"
+  chmod 000 "$_h/locked"
+
+  it "a project on an unmounted volume is kept"
+  assert_not_contains "$(dd_orphans "$_p")" "OnDrive-aaa"
+
+  it "a project under a folder that cannot be read is kept"
+  assert_not_contains "$(dd_orphans "$_p")" "Locked-aaa"
+  chmod 755 "$_h/locked"
+
+  # Final review M2: only Xcode's own <name>-<28 letters> folders can be
+  # plist-less leftovers; anything else may be a cache a newer Xcode shares.
+  mkdir -p "$_p/SomeNewSharedCache"
+  touch -t 202601010000 "$_p/SomeNewSharedCache"
+
+  it "an old plist-less folder without Xcode's hash suffix is kept"
+  assert_not_contains "$(dd_orphans "$_p")" "SomeNewSharedCache"
+
+  # Final review I2: a newline or tab in a name must not split one path
+  # into two, one of which can be a live project.
+  mkdir -p "$_p/Live-bbb"
+  _plist "$_p/Live-bbb"$'\n'"x" "$_h/Gone Again/A.xcworkspace"
+
+  it "a folder with a newline in its name is never selected"
+  assert_eq "$(dd_orphans "$_p" | grep -c 'Live-bbb')" "0"
+
+  it "safe_rm_child refuses a child with a newline in its name"
+  assert_fails safe_rm_child "$_dd" "$_dd/Live-aaa"$'\n'"x"
+
+  it "safe_rm_child refuses a child with a tab in its name"
+  mkdir -p "$_dd/Tab"$'\t'"bed"
+  assert_fails safe_rm_child "$_dd" "$_dd/Tab"$'\t'"bed"
+  assert_exists "$_dd/Tab"$'\t'"bed"
+
+  it "old DeviceSupport never selects a name with a newline"
+  mkdir -p "$_h/ds3/iPad8,1 27.0 (1)"$'\n'"x" "$_h/ds3/iPad8,1 27.2 (2)"
+  assert_eq "$(devicesupport_old "$_h/ds3")" ""
 
   # A real DerivedData held 3951 folders, and the first dd_orphans took
   # 40 s over it: membership was a glob match against the whole age list,
@@ -108,8 +150,8 @@ PLIST
   assert_missing "$_dd/Gone-bbb"
 
   it "safe_rm_child refuses a grandchild"
-  assert_fails safe_rm_child "$_dd" "$_dd/Stub-ccc/Logs"
-  assert_exists "$_dd/Stub-ccc/Logs"
+  assert_fails safe_rm_child "$_dd" "$_dd/Stub-cccccccccccccccccccccccccccc/Logs"
+  assert_exists "$_dd/Stub-cccccccccccccccccccccccccccc/Logs"
 
   it "safe_rm_child refuses a root that is not a target"
   mkdir -p "$_h/Library/Other/x"
@@ -128,12 +170,12 @@ PLIST
   mkdir -p "$_h/keepme"
   ln -s "$_h/keepme" "$_dd/Link-eee"
   _out=0
-  for _p in "$_dd/Link-eee" "$_dd/Stub-ccc"; do
+  for _p in "$_dd/Link-eee" "$_dd/Stub-cccccccccccccccccccccccccccc"; do
     safe_rm_child "$_dd" "$_p" 2>/dev/null || _out=$((_out + 1))
   done
   assert_eq "$_out" "1"
   assert_exists "$_h/keepme"
-  assert_missing "$_dd/Stub-ccc"
+  assert_missing "$_dd/Stub-cccccccccccccccccccccccccccc"
 
   it "safe_rm_child refuses a symlinked root"
   mkdir -p "$_h/realds/old"
@@ -143,9 +185,9 @@ PLIST
   assert_exists "$_h/realds/old"
 
   it "safe_rm_child under DRY_RUN keeps the child"
-  _out="$(DRY_RUN=1 safe_rm_child "$_dd" "$_dd/Fresh-ddd" 2>&1)"
-  assert_exists "$_dd/Fresh-ddd"
-  assert_contains "$_out" "DRY_RUN: rm -rf $_dd/Fresh-ddd"
+  _out="$(DRY_RUN=1 safe_rm_child "$_dd" "$_dd/Fresh-dddddddddddddddddddddddddddd" 2>&1)"
+  assert_exists "$_dd/Fresh-dddddddddddddddddddddddddddd"
+  assert_contains "$_out" "DRY_RUN: rm -rf $_dd/Fresh-dddddddddddddddddddddddddddd"
 
   unset -f _plist _names
 }

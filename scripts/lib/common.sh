@@ -11,6 +11,12 @@
 : "${XCODE_CLEAN_HOME:=$HOME}"
 : "${DRY_RUN:=0}"
 
+# bash 5.2 makes "&" in a ${var//pat/rep} replacement mean "the match", which
+# would leave "&amp;" undecoded in a DerivedData WorkspacePath - and a live
+# project with "&" in its path would read as gone. /bin/bash 3.2 has no such
+# option; this matters only when a newer bash runs these scripts.
+shopt -u patsub_replacement 2>/dev/null || true
+
 # id|label|relpath|in_all|method|count_style|emoji
 #
 # relpath "-" means the target has no single filesystem path: simctl, or a
