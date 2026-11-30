@@ -81,6 +81,26 @@ _targets_cases() {
 
   it "target_exists reports simulator-unavailable absent when the seam forces it"
   XCODE_CLEAN_SIMCTL_AVAILABLE=0 assert_fails target_exists simulator-unavailable
+
+  # On a stock Mac ~/.swiftpm/cache is SwiftPM's own link to
+  # ~/Library/Caches/org.swift.swiftpm: the same folder as spm-cache, not a
+  # second target, and not a relocation to refuse.
+  it "spm-home-cache linked to the SwiftPM cache is not a target"
+  mkdir -p "$XCODE_CLEAN_HOME/Library/Caches/org.swift.swiftpm" "$XCODE_CLEAN_HOME/.swiftpm"
+  ln -s "$XCODE_CLEAN_HOME/Library/Caches/org.swift.swiftpm" "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  assert_fails target_exists spm-home-cache
+
+  it "a real .swiftpm/cache is still a target"
+  rm "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  mkdir -p "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  assert_ok target_exists spm-home-cache
+
+  it "a target linked somewhere that is not a target still counts as present"
+  rm -rf "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  mkdir -p "$XCODE_CLEAN_HOME/elsewhere"
+  ln -s "$XCODE_CLEAN_HOME/elsewhere" "$XCODE_CLEAN_HOME/.swiftpm/cache"
+  assert_ok target_exists spm-home-cache
+  rm "$XCODE_CLEAN_HOME/.swiftpm/cache"
 }
 _targets_cases
 

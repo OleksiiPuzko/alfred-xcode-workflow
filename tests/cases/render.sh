@@ -31,8 +31,15 @@ _render_cases() {
   it "count_archives returns 0 when there are none"
   assert_eq "$(count_archives "$_fixture/nope")" "0"
 
-  it "derived-data subtitle reads as project folders and skips ModuleCache"
-  assert_eq "$(target_subtitle derived-data)" "3 project folders"
+  it "count_dir_entries skips .DS_Store"
+  : > "$_dd/.DS_Store"
+  assert_eq "$(count_dir_entries "$_dd")" "4"
+
+  it "derived-data subtitle counts only folders with info.plist"
+  : > "$_dd/AppOne-aaa/info.plist"
+  : > "$_dd/AppTwo-bbb/info.plist"
+  mkdir -p "$_dd/CompilationCache.noindex" "$_dd/Stub-ccc"
+  assert_eq "$(target_subtitle derived-data)" "2 project folders"
 
   it "a single device build is not reported as \"1 device builds\""
   mkdir -p "$(target_path ios-devicesupport)/18.0"
@@ -64,6 +71,7 @@ _render_cases() {
   it "a single project folder is not reported as \"1 project folders\""
   rm -rf "$_dd"
   mkdir -p "$_dd/OnlyOne-aaa"
+  : > "$_dd/OnlyOne-aaa/info.plist"
   assert_eq "$(target_subtitle derived-data)" "1 project folder"
 
   it "a single archive is not reported as \"1 archives\""

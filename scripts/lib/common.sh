@@ -111,7 +111,32 @@ target_exists() {
     return $?
   fi
   path="$(target_path "$id")" || return 1
-  [ -n "$path" ] && [ -d "$path" ]
+  [ -n "$path" ] && [ -d "$path" ] || return 1
+  # A link onto another target is that target seen twice, not a second
+  # one: on a stock Mac ~/.swiftpm/cache is SwiftPM's own link to
+  # ~/Library/Caches/org.swift.swiftpm. Reporting it present made "Clean
+  # everything" refuse it (refuse_symlink) and end "1 failed" on every
+  # machine. Any other link is still a target, and still refused.
+  if [ -L "$path" ] && target_is_alias_of_other "$id"; then
+    return 1
+  fi
+  return 0
+}
+
+# True when target $1's path resolves to the path of another table target.
+# Only reached for a symlinked target, so the resolve forks are rare.
+target_is_alias_of_other() {
+  local self="$1" resolved other rel
+  resolved="$(resolve_path "$(target_path "$self")")"
+  for other in $(target_ids); do
+    if [ "$other" = "$self" ]; then continue; fi
+    rel="$(target_field "$other" 3)"
+    if [ "$rel" = "-" ]; then continue; fi
+    if [ "$(resolve_path "$XCODE_CLEAN_HOME/$rel")" = "$resolved" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 # Fully resolves symlinks, including in the final component. macOS's stock
@@ -284,7 +309,27 @@ count_dir_entries() {
     # On a real 65-project DerivedData that one substitution was ~970ms of a
     # ~1.8s script filter.
     if [ -n "$exclude" ] && [ "${name##*/}" = "$exclude" ]; then continue; fi
+    # Finder drops a .DS_Store into any folder it has shown; it is not a
+    # device build or a cache entry, and counting it made "4 device builds"
+    # read "5".
+    if [ "${name##*/}" = ".DS_Store" ]; then continue; fi
     count=$((count + 1))
+  done
+  printf '%s' "$count"
+}
+
+# DerivedData project folders: the direct children that carry the
+# info.plist Xcode writes for a workspace. Skips the shared caches
+# (*.noindex, SDKExplicitPrecompiledModules) and the plist-less leftovers,
+# which are the orphans row's to report.
+count_projects() {
+  local dir="$1" name count=0
+  if [ ! -d "$dir" ]; then
+    printf '0'
+    return 0
+  fi
+  for name in "$dir"/*; do
+    if [ -f "$name/info.plist" ]; then count=$((count + 1)); fi
   done
   printf '%s' "$count"
 }
@@ -320,8 +365,7 @@ target_subtitle() {
   path="$(target_path "$id")" || return 1
   case "$style" in
     projects)
-      plural "$(count_dir_entries "$path" "ModuleCache.noindex")" \
-        "project folder" "project folders"
+      plural "$(count_projects "$path")" "project folder" "project folders"
       ;;
     builds)
       plural "$(count_dir_entries "$path")" "device build" "device builds"

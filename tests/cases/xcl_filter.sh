@@ -2,6 +2,7 @@
 
 _fixture="$(make_fixture_home)"
 mkdir -p "$_fixture/Library/Developer/Xcode/DerivedData/AppOne-aaa"
+: > "$_fixture/Library/Developer/Xcode/DerivedData/AppOne-aaa/info.plist"
 mkdir -p "$_fixture/Library/Developer/Xcode/Archives/2026-09-01/App.xcarchive"
 mkdir -p "$_fixture/Library/Caches/org.swift.swiftpm"
 

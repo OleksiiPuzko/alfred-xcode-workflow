@@ -350,6 +350,17 @@ STUB
     XCODE_CLEAN_SIMCTL_AVAILABLE=0 \
     bash "$REPO_ROOT/scripts/xcl-run.sh"
 
+  it "clean everything does not fail on SwiftPM's own .swiftpm/cache link"
+  _h="$(_setup_fixture)"
+  mkdir -p "$_h/.swiftpm"
+  ln -s "$_h/Library/Caches/org.swift.swiftpm" "$_h/.swiftpm/cache"
+  _out="$(DRY_RUN=1 _run "$_h" 0 all 2>/dev/null)"
+  _rc=$?
+  assert_eq "$_rc" "0"
+
+  it "and its summary reports no failure"
+  assert_not_contains "$_out" "failed"
+
   rm -rf "$_quit_dir"
 
   # _setup_fixture and _run are private to this case file. No other case
